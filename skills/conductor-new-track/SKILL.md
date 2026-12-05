@@ -336,8 +336,16 @@ nothing behind.
     -   Present the goal prompt from the template below in a fenced code block,
         substituting the real track id. State that `/goal` works on OpenCode
         2.2.1+ and T3 Code providers that support `/goal` (such as Antigravity);
-        on older hosts or providers without `/goal`, paste the prompt without
-        `/goal` for the normal autonomous flow.
+        on T3 Code, reactive wakeups from `delegate_task` and
+        `watch_pull_request` already drive multi-turn runs cleanly without
+        needing `/goal`, and on older hosts or providers without `/goal`, paste
+        the prompt without `/goal` for the normal autonomous flow.
+    -   **T3 Code `agents: "ask"` prefill:** On T3 Code, if `agents.phase` or
+        `agents.reviewer` in `conductor/workflow.md` is `"ask"`, ask once now
+        (using live enabled providers/models from `orchestrator_capabilities`)
+        or note that you can append `Use <provider>:<model> for phases and
+        <provider>:<model> for review` inside the `/goal` prompt so the
+        autonomous run does not stop on turn 1 or before review.
     -   Ask the user via the question tool with **single-choice** options:
         **Use the goal prompt (Recommended)**, **Start now without a goal**,
         **Not now**.

@@ -103,7 +103,9 @@ and gather context sequentially.
 
 **If Greenfield:**
 
-- **Initialize Git:** If no `.git` folder exists, run `git init`.
+- **Initialize Git:** If no `.git` folder exists, initialize it on `main`: run
+  `git init -b main` (if Git does not support `-b`, run `git init` followed by
+  `git symbolic-ref HEAD refs/heads/main`).
 - **Project Goal:** Ask the user via the question tool: *"What do you want to build?"*
 - **Context Preservation:** Hold the user's response in your context as the **Initial Concept**.
 
@@ -266,11 +268,13 @@ project-specific document, not a generic copy.
     - Evidence handling. The location and format are fixed: one committed report
       per phase under `conductor/tracks/<track-id>/verification/`, with large
       artifacts under `.conductor/evidence/`. Do not offer to relocate them.
-    - Git base branch, whether to fetch before branching, branch push behavior,
-      and PR policy: enabled, tool (`gh`/`glab`), base branch, whether visual
-      tracks include a media demo in the PR body (`always`/`ask`/`never`,
-      default `always`), whether to watch CI after opening the PR, the watch
-      cap in minutes, and the merge method (`merge`/`squash`/`rebase`)
+    - Git base branch (infer from `git symbolic-ref --short HEAD` — guaranteed
+      `main` on a fresh greenfield repo — or the remote HEAD branch on
+      brownfield repos), whether to fetch before branching, branch push
+      behavior, and PR policy: enabled, tool (`gh`/`glab`), base branch, whether
+      visual tracks include a media demo in the PR body (`always`/`ask`/`never`,
+      default `always`), whether to watch CI after opening the PR, the watch cap
+      in minutes, and the merge method (`merge`/`squash`/`rebase`)
     - Media support: a media demo in the PR body needs GitHub CLI 2.99.0 or
       later and works on GitHub only. Run `gh --version` and report the
       version.

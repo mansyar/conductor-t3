@@ -171,9 +171,12 @@ Check that:
         3. **Default:** `"inherit"`.
     -   Call `orchestrator_capabilities` once per thread before the first
         `delegate_task`.
-    -   If the effective value is `"ask"` (and not overridden in the prompt),
-        ask once per review run via the native question tool, listing `Inherit
-        current` plus each enabled provider/model with `canRunChildTask: true`.
+    -   If the effective value is `"ask"` (and not overridden in the prompt):
+        when invoked from `conductor-implement`, reuse the reviewer target
+        already resolved at the start of the track run so review never pauses
+        mid-track; when invoked standalone, ask once per review run via the
+        native question tool, listing `Inherit current` plus each enabled
+        provider/model with `canRunChildTask: true`.
     -   If a specific provider or model was requested or configured, verify it
         is enabled in `orchestrator_capabilities`. If unavailable, stop and
         report it — never silently switch or fall back.
