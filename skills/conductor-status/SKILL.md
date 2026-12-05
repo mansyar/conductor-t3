@@ -64,6 +64,10 @@ branches.
 -   `status --roadmap`: render the roadmap buckets with each promoted entry's
     joined live track state and the roadmap drift checks. It may be combined
     with `--pr`; never writes the roadmap.
+-   `status --ui`: opt-in inline HTML dashboard on T3 Code (`html_preview` →
+    `html_render`). May be combined with `<track>`, `--all`, `--pr`, or
+    `--roadmap`. Standard text/Markdown remains the default when `--ui` is
+    omitted or when running outside T3 Code.
 
 Never switch branches for any of these modes. `--doctor` never fixes anything;
 it reports problems and exact repair commands for the user to approve.
@@ -118,6 +122,9 @@ it reports problems and exact repair commands for the user to approve.
     without live proof, show `unknown`; do not guess.
 5.  Do not read every plan in `--all` mode; use metadata and show a note that
     only active/selected tracks are plan-verified.
+6.  **On T3 Code:** optionally call `t3_worktree_list` and `t3_thread_list` to
+    associate local track branches with active T3 worktrees and mention matching
+    threads by their verbatim `link`.
 
 ### 3.3 `status --doctor`
 
@@ -142,12 +149,20 @@ Include a concrete `Fix:` line for every warning or error.
     `Checkpoint` and `Evidence`; legacy tracks are listed; `review_verdict` and
     `doc_sync` agree with `review.md`; `archived_at` and `archive_path` agree
     with the archive directory and registry state.
-7.  **OpenCode:** If `.opencode/`, `opencode.json`, or `opencode.jsonc` exists,
-    confirm `.opencode/agents/conductor-phase.md` and `conductor-reviewer.md` exist;
-    neither contains a `PROJECT COMMANDS` or `PROJECT CHECKS` marker; each has at
-    least one shell allow rule. When the project installed skills under
-    `.opencode/skills/`, confirm the directory exists. If `.opencode/` does not
-    exist, report that the project is not using OpenCode subagents and continue.
+7.  **Host integration (T3 Code / OpenCode):**
+    -   **T3 Code:** When running in T3 Code (`T3CODE_THREAD_ID`,
+        `T3_ACP_MCP_ENDPOINT`, or `T3_ACP_MCP_CALL` set), verify T3 MCP
+        orchestration (`orchestrator_capabilities`), confirm `.agents/skills/`
+        exists when project-local skills are installed, and report whether
+        `AGENTS.md` contains the managed Conductor block. Do **not** flag
+        missing `.opencode/agents/` as an error on T3 Code.
+    -   **OpenCode:** If `.opencode/`, `opencode.json`, or `opencode.jsonc`
+        exists, confirm `.opencode/agents/conductor-phase.md` and
+        `conductor-reviewer.md` exist; neither contains a `PROJECT COMMANDS` or
+        `PROJECT CHECKS` marker; each has at least one shell allow rule. When
+        the project installed skills under `.opencode/skills/`, confirm the
+        directory exists. If `.opencode/` does not exist and not on T3 Code,
+        report that the project is not using OpenCode subagents and continue.
 8.  **Tooling:** `git` is available; `python` or `python3` is available when
     setup scripts are used; when a remote and PR flow are enabled, the
     configured `pr.tool` (`gh` or `glab`) is installed and authenticated. When
@@ -173,7 +188,9 @@ Next: repair the errors, then re-run conductor-status --doctor
 For each track in the current report that has a `pr_url`, and each
 `reverted`/`[-]` track that has a `revert_pr_url`:
 
-1.  Use the configured `pr.tool` (default `gh`). For `gh`:
+1.  On T3 Code, prefer `pull_request_read(include: ["checks"])` over forge CLIs.
+    On OpenCode or CLI fallback, use the configured `pr.tool` (default `gh`).
+    For `gh`:
     ```bash
     gh pr view <url> --json state,mergeable,reviewDecision,statusCheckRollup,url
     ```
@@ -429,6 +446,15 @@ Mode details:
     with the roadmap drift warnings appended. `Dropped` is a separate short
     table with `id | Title | Reason`. State is the joined live value from
     Section 3.5, not a stored field.
+-   **`--ui` (T3 Code opt-in):** build a self-contained HTML dashboard (track
+    progress bars, phase timeline, active branch/worktree badges, warnings, and
+    bucketed roadmap when combined with `--roadmap`) using T3 theme CSS
+    variables (`--background`, `--foreground`, `--card`, `--border`, `--muted`,
+    `--primary`, `--success`, `--warning`, `--destructive`, `--chart-1`..
+    `--chart-6`; no outer page background, outer card border, or `vh` heights).
+    Validate with `html_preview`, then render inline via `html_render` using the
+    returned `contentHeight`. On non-T3 hosts without `html_render`, fall back
+    to the standard text report with a brief note.
 
 If there are no tracks, say so and suggest `conductor-new-track`. Do not invent
 an empty progress report.
@@ -437,9 +463,9 @@ an empty progress report.
 
 ## 9. PR and CI Information
 
--   **Default report:** if `pr_url` or `revert_pr_url` exists and `gh` is
-    available, query only the active or selected track. Never query every PR by
-    default.
+-   **Default report:** if `pr_url` or `revert_pr_url` exists, query only the
+    active or selected track (using `pull_request_read` on T3 Code, or `gh` /
+    `glab` on OpenCode and other hosts). Never query every PR by default.
 -   **`--pr`:** query every track in the current report with a `pr_url` or
     `revert_pr_url`, subject to the 10-PR cap in Section 3.4.
 -   If `gh` is missing, unauthenticated, or the network fails, show PR state as

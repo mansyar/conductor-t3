@@ -54,6 +54,15 @@ def _has_runtime_ignore():
     )
 
 
+def _is_t3code_host():
+    """Detects T3 Code from the runtime environment variables."""
+    return bool(
+        os.environ.get("T3CODE_THREAD_ID")
+        or os.environ.get("T3_ACP_MCP_ENDPOINT")
+        or os.environ.get("T3_ACP_MCP_CALL")
+    )
+
+
 def _is_opencode_project():
     """Detects OpenCode from the running host or project-local config.
 
@@ -121,7 +130,14 @@ def determine_resumption():
         "## Tracks" in index_text and "tracks.md" in index_text
     )
     has_runtime_ignore = _has_runtime_ignore()
+    t3code_detected = _is_t3code_host()
     opencode_detected = _is_opencode_project()
+    host = (
+        "t3code"
+        if t3code_detected
+        else ("opencode" if opencode_detected else "generic")
+    )
+    agents_required = opencode_detected and not t3code_detected
     agents_installed = all(
         os.path.exists(path)
         for path in (
@@ -146,7 +162,7 @@ def determine_resumption():
         and has_workflow_config
         and has_tracks_section
         and has_runtime_ignore
-        and (not opencode_detected or agents_installed)
+        and (not agents_required or agents_installed)
     )
 
     next_step = None
@@ -155,7 +171,7 @@ def determine_resumption():
             "step": "Upgrade Legacy Conductor",
             "file": "conductor/index.md",
         }
-    elif opencode_detected and not agents_installed:
+    elif agents_required and not agents_installed:
         next_step = {
             "step": "Conductor Subagents",
             "file": ".opencode/agents/conductor-phase.md",
@@ -182,6 +198,7 @@ def determine_resumption():
             }
 
     return {
+        "host": host,
         "setup_complete": setup_complete,
         "upgrade_required": upgrade_required,
         "schema_version": schema_version,
@@ -189,6 +206,7 @@ def determine_resumption():
             "workflow_config": has_workflow_config,
             "tracks_section": has_tracks_section,
             "runtime_ignore": has_runtime_ignore,
+            "t3code_detected": t3code_detected,
             "opencode_detected": opencode_detected,
             "agents_installed": agents_installed,
             "track_issues": track_issues,

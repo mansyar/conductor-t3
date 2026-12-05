@@ -17,17 +17,20 @@ move the track through review to a pull request.
 -   **Precise Execution:** Do not skip steps. Do not make assumptions about the project state; always verify via the terminal.
 -   **Tool Validation:** You MUST validate the success of every tool call. If a command fails, review the error, attempt to self-correct once, or halt and ask for guidance.
 -   **Path Integrity:** Always use relative paths starting from the project root (e.g., `conductor/tracks.md`).
--   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions. When the host provides a native question tool (OpenCode), every question that needs a choice, confirmation, or approval MUST go through it; batch independent questions into one call. Pure status updates stay as text. Never ask a decision question in plain text. On hosts without the tool, fall back to numbered text options, one question at a time.
+-   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions. When the host provides a native question tool (such as OpenCode, T3 Code, or Antigravity), every question that needs a choice, confirmation, or approval MUST go through it; batch independent questions into one call. Pure status updates stay as text. Never ask a decision question in plain text. On hosts without the tool, fall back to numbered text options, one question at a time.
 -   **Sequential Questioning (CRITICAL):** When gathering information or asking the user questions, if a native tool is available to present multiple questions for structured answering (e.g., a modal or form tool), you may use it to group questions. However, if you are interacting via standard text chat, you MUST ask questions strictly one at a time and wait for the user's response before proceeding to the next question. Do NOT output multiple questions in a single chat response.
 -   **State Ownership:** Only you write `plan.md`, `tracks.md`, `metadata.json`, `conductor/index.md`, `review.md`, and `pr.md`. Phase subagents write code, tests, and their own evidence file.
 -   **Execution Posture (CRITICAL):** Execute the flow autonomously from the selected track to the pull request. Phase boundaries, review invocation, fix rounds, and PR creation are agent actions, not handoffs: never end a turn to ask "shall I continue?", "ready for review?", or "shall I open the PR?". Announce progress as text statements in the same turn the work continues ("Phase 2 verified, proceeding to Phase 3"). Stop for the user ONLY where the skill explicitly names the question tool; any step without that marking is executed without asking. Stop and report without a question on defined failures: a BLOCK verdict with unresolved blockers after the allowed rounds, unresolvable conflicts, missing authentication, or a closed-and-unmerged PR.
 
 ## Goal Mode
 
-When the user starts this flow with an OpenCode `/goal` objective (OpenCode
-2.2.1+), the native judge is an **outer continuation engine only**. It decides
-whether the session takes another turn; Conductor files and the Skills decide
-whether the track is complete. Never treat a judge verdict as proof.
+When the user starts this flow with a `/goal` objective (OpenCode 2.2.1+ or a
+T3 Code provider that supports `/goal`), the native judge is an **outer
+continuation engine only**. It decides whether the session takes another turn;
+Conductor files and the Skills decide whether the track is complete. Never treat
+a judge verdict as proof. On T3 Code without `/goal`, the same proof and stop
+lines still serve as the transcript audit log across multi-turn delegation and
+PR watches.
 
 Emit one transcript-visible proof line at each gate, in the same turn the work
 happens:
@@ -384,27 +387,40 @@ evidence paths; deviations; and notes.
 
 ### 4.6 Launch the Subagent
 
--   If `.opencode/agents/conductor-phase.md` exists, launch the
-    `conductor-phase` subagent.
--   Otherwise launch the host's general subagent (`general` in OpenCode). The
-    brief already contains the restrictions the specialized agent would enforce.
+-   **On T3 Code:**
+    -   Call `orchestrator_capabilities` once per thread before the first
+        `delegate_task`.
+    -   Launch the phase using `delegate_task` (`role: "implementation"`,
+        `isolation: "shared"`, `mode: "async"`) — or the active provider's
+        native subagent when staying on the same provider and model with no
+        extra settings.
+    -   Follow a running delegate's `next` guidance and wait for reactive
+        wakeup. Never poll `task_status`. Record the returned `taskId` (or
+        native subagent ID) in `.conductor/runs/<track-id>.json`'s `session_id`
+        field. Use `task_cancel` if a delegate must be aborted or replaced.
+-   **On OpenCode (and other hosts):**
+    -   If `.opencode/agents/conductor-phase.md` exists, launch the
+        `conductor-phase` subagent.
+    -   Otherwise launch the host's general subagent (`general` in OpenCode).
+        The brief already contains the restrictions the specialized agent would
+        enforce.
+    -   Use a foreground session. Wait for the report. Do not poll.
+    -   Keep the session ID. Rework resumes the same session when the host
+        supports it.
 -   Pass the brief path, not the whole brief. Start the prompt with:
     *"Read `.conductor/runs/<track-id>/phase-<n>-brief.md` first. It is your
     complete brief."* Then add any resume or failure context.
--   Use a foreground session. Wait for the report. Do not poll.
--   Keep the session ID. Rework must resume the same session when the host
-    supports it.
 -   Update `.conductor/runs/<track-id>.json` with `session_id`, `status:
     "running"`, and `updated_at` immediately after launch.
 -   When the report arrives, set `status: "reported"`, store a short report
     summary in `last_report`, and update `updated_at` before verification.
--   **Handle a permission-denied report:** when the report is `blocked` because
-    a tool call was denied, run the exact command yourself — the primary holds
-    the project's permissions — then re-invoke the subagent once with the
-    output appended to the brief. Resume the same session when the host
-    supports it; otherwise launch a fresh one. If the same command is denied
-    again, ask the user with the question tool, naming the exact command and
-    what you need from it. Never work around a denial on the subagent's
+-   **Handle a permission-denied report (OpenCode):** when the report is
+    `blocked` because a tool call was denied, run the exact command yourself —
+    the primary holds the project's permissions — then re-invoke the subagent
+    once with the output appended to the brief. Resume the same session when the
+    host supports it; otherwise launch a fresh one. If the same command is
+    denied again, ask the user with the question tool, naming the exact command
+    and what you need from it. Never work around a denial on the subagent's
     behalf.
 
 ### 4.7 Independent Verification
@@ -416,6 +432,11 @@ Do not trust the report. Verify:
     If other changes exist, inspect them and fail the phase.
 2.  **Files changed:** `git diff --name-only <phase_base>..HEAD`. Compare
     against `Touches` and the report's `files_changed`.
+    -   **State ownership guard:** Confirm the diff modifies NO files under
+        `conductor/**` other than
+        `conductor/tracks/<track-id>/verification/phase-<n>.md`. If the subagent
+        edited `plan.md`, `spec.md`, `metadata.json`, `tracks.md`, or other
+        Conductor state, fail/rework the phase.
     -   Reported deviation outside `Touches` → review it. Accept if it is the
         smallest necessary change; otherwise rework.
     -   Unreported file outside `Touches` → rework.
@@ -478,20 +499,24 @@ If any check fails, go to Section 4.9.
 
 ### 4.9 Rework, Failure, and Blocking
 
--   **Rework:** Resume the same subagent session with a targeted message:
-    the failed command, the output, the files outside `Touches`, and the
-    acceptance criterion that is not met. Maximum **2** rework attempts. Update
-    the run file: `status: "rework"`, increment `attempts`, `updated_at`.
--   If the host cannot resume, launch a fresh subagent with the same brief plus
-    the failure context and the current commits.
+-   **Rework:** On T3 Code with `delegate_task`, always launch a **new
+    `delegate_task`** with the same brief plus the failure context (failed
+    command, output, files outside `Touches`, unmet AC) and current commits —
+    never use `t3_thread_send` on a delegate thread. On OpenCode (or a native
+    subagent that supports resuming), resume the same subagent session with that
+    targeted message; if it cannot resume, launch a fresh subagent. Maximum
+    **2** rework attempts. Update the run file: `status: "rework"`, increment
+    `attempts`, `updated_at`.
 -   **Failure:** After the second failed attempt, set `**Status:** failed`,
     write `**Result:** failed`, set the run file to `status: "failed"`, commit
     the state, and stop. Report exactly what failed. Do not continue to the next
     phase.
--   **Blocked:** If the phase needs credentials, hardware, or an external
-    approval, set `**Status:** blocked`, write the blocker, set the run file to
-    `status: "blocked"`, commit the state, and ask the user via the question tool. Do not mark it
-    verified.
+-   **Blocked:** If the phase needs credentials, tokens, logins, or sudo
+    passwords on T3 Code, call `request_secret` (`delivery: "file"` for shell
+    commands or `secretRef` for T3 tools) instead of asking in chat. If it still
+    needs hardware or an external approval, set `**Status:** blocked`, write the
+    blocker, set the run file to `status: "blocked"`, commit the state, and ask
+    the user via the question tool. Do not mark it verified.
 
 ### 4.10 Out-of-Scope Discoveries
 
@@ -601,9 +626,14 @@ diff. Write `conductor/tracks/<track-id>/pr.md`.
     asking. With `pr.media: "ask"`, ask once: "Include a visual demo in the PR
     body?" **No** → skip the block and leave the `## Media` section out of
     `pr.md`. **Yes** → continue.
-4.  Capture the demo with the tooling the host provides — a browser tool,
-    Playwright, or an installed Playwright CLI. Prefer a short GIF of the
-    affected flow; a single screenshot is enough for a static layout change.
+4.  Capture the demo with the tooling the host provides — on T3 Code, use the
+    shared browser tools (`preview_open` with
+    `target: { kind: "environment-port", port }`, `preview_snapshot(save: true)`
+    for screenshots, or `preview_recording_start` / `preview_recording_stop` for
+    recordings, then `t3_preview_close` for any tab you opened); on OpenCode or
+    other hosts, use a browser tool, Playwright, or an installed Playwright CLI.
+    Prefer a short GIF of the affected flow; a single screenshot is enough for a
+    static layout change.
     -   Save it under `.conductor/media/<track-id>/`. Never commit media to the
         repository: binary files on a long-lived branch bloat every future
         clone.
@@ -626,9 +656,26 @@ diff. Write `conductor/tracks/<track-id>/pr.md`.
     already set).
 3.  Read `pr.enabled`. If it is false, go to Section 8.4 with `pr_url: null`;
     the pushed branch is the deliverable.
-4.  If `pr.enabled` is true, use `pr.tool` from the Workflow Config. Default:
-    `gh`. Build the title `<type>(<scope>): <track title>` and use
-    `pr.base or base_branch` as the base.
+4.  If `pr.enabled` is true:
+    -   **On T3 Code (native PR tools preferred):** When no media needs
+        `gh --attach`, prefer T3 Code's native PR tools over forge CLIs:
+        -   Inspect any existing PR with `pull_request_read`.
+            -   `OPEN`: update the body via `pull_request_update` using the
+                contents of `conductor/tracks/<track-id>/pr.md`, and ensure the
+                PR is linked via `link_pull_request`.
+            -   `MERGED`: record its URL in `pr_url` and continue to Section
+                8.4.
+            -   `CLOSED`: stop and ask whether to reopen it or open a new PR.
+        -   **Create:** call `pull_request_create` with `title`
+            (`<type>(<scope>): <track title>`), `body` (contents of `pr.md`),
+            and `base` (`pr.base or base_branch`). It pushes the branch, opens
+            the PR, and links it to the thread automatically.
+        -   When visual media was captured in Section 8.2 and needs GitHub
+            upload (`--attach`), use the `gh` CLI path below and immediately
+            call `link_pull_request` with the full PR URL so T3 Code tracks it.
+    -   **On OpenCode (or CLI fallback):** Use `pr.tool` from the Workflow
+        Config. Default: `gh`. Build the title `<type>(<scope>): <track title>`
+        and use `pr.base or base_branch` as the base.
     -   **Media (GitHub only):** when Section 8.2 captured media, the upload
         needs `gh` 2.99.0 or later. Check `gh --version`.
         -   Too old → tell the user to update GitHub CLI (`gh upgrade`, or
@@ -722,46 +769,61 @@ Run only when `pr.watch_ci` is true, a PR exists, and it has checks. Skip
 silently when the flag is false; report and skip when there is no PR or no
 checks.
 
-1.  Snapshot the PR:
-    `gh pr view <url> --json state,isDraft,mergeable,reviewDecision,statusCheckRollup`.
-2.  If `statusCheckRollup` is empty, report "no checks configured" and stop.
-3.  Watch with a cap:
-    ```bash
-    gh pr checks <url> --watch --interval 20
-    ```
-    Call it once, with the harness timeout set to `pr.watch_timeout_minutes`
-    (default 15). `gh` has no timeout flag of its own.
+1.  **Snapshot the PR:**
+    -   **On T3 Code:** call `pull_request_read(include: ["checks"])` to inspect
+        state, draft status, mergeability, reviews, `headSha`, and checks.
+    -   **On OpenCode / CLI:**
+        `gh pr view <url> --json state,isDraft,mergeable,reviewDecision,statusCheckRollup`.
+2.  If no checks are configured, report "no checks configured" and stop.
+3.  **Watch checks:**
+    -   **On T3 Code (event-driven — never poll or sleep):** call
+        `watch_pull_request(url: <url>, until: "checks")` and end your turn to
+        wait for T3 Code's wakeup. Delegated children never watch. When woken
+        back up, re-read readiness with `pull_request_read(include: ["checks"])`;
+        on failure, pull failing check tails with `ci_logs`. Always call
+        `unwatch_pull_request` before handing back to the user.
+    -   **On OpenCode / CLI:** Watch with a cap:
+        ```bash
+        gh pr checks <url> --watch --interval 20
+        ```
+        Call it once, with the harness timeout set to `pr.watch_timeout_minutes`
+        (default 15). `gh` has no timeout flag of its own.
 4.  If the call times out or checks are still pending, report the pending checks
     and stop. Say plainly that watching stopped; do not imply CI failed and do
     not promise background monitoring.
-5.  If any check failed, report the failing check names and stop. Do not offer a
-    merge. The completion commit already exists, so do not add fix commits to
-    the archived track. A post-completion CI failure is handled outside this
-    flow: fix it on a new track or update the PR manually, then re-run
-    `implement watch`.
+5.  If any check failed, report the failing check names (and failing log tail
+    from `ci_logs` on T3 Code) and stop. Do not offer a merge. The completion
+    commit already exists, so do not add fix commits to the archived track. A
+    post-completion CI failure is handled outside this flow: fix it on a new
+    track or update the PR manually, then re-run `implement watch`.
 6.  If every check passed, require all of:
-    -   `mergeable: "MERGEABLE"`
-    -   `isDraft: false`
-    -   `reviewDecision` is neither `"REVIEW_REQUIRED"` nor
+    -   mergeable (`MERGEABLE`)
+    -   not a draft (`isDraft: false`)
+    -   review decision is neither `"REVIEW_REQUIRED"` nor
         `"CHANGES_REQUESTED"`
 
     If a condition fails, report which one and stop. Never bypass required
     review, branch protection, or a draft state.
 7.  Ask one single-choice question: **Merge now** (Recommended), **Leave open**,
-    **Stop**. Use the native question tool on OpenCode; otherwise numbered text
-    options, one question at a time. State the order in the question so the
-    sequence is explicit: the track is already archived in the completion
-    commit and pushed; merging the PR is the second and final step, after
-    which the branch is deleted locally and on the remote.
+    **Stop**. Use the host's native question tool (`question` on OpenCode,
+    `ask_question` on T3 Code / Antigravity); otherwise numbered text options,
+    one question at a time. State the order in the question so the sequence is
+    explicit: the track is already archived in the completion commit and pushed;
+    merging the PR is the second and final step, after which the branch is
+    deleted locally and on the remote.
     After asking, emit `CONDUCTOR_STOP reason=awaiting-merge pr=<url> archived=conductor/archive/<track-id>` and stop the goal. This stops the autonomous run only; the user's answer is a direct instruction that you then execute below — it is not a continuation of the goal.
 8.  On **Merge now**, merge with the configured method and without deleting
     branches:
-    ```bash
-    gh pr merge <url> --merge
-    ```
-    Use `--squash` or `--rebase` when `pr.merge_method` says so; default
-    `merge`. Never pass `--admin`, `--auto`, or `--delete-branch`. Branch
-    deletion stays in Section 9.3.
+    -   **On T3 Code:** call `pull_request_merge` with `expectedHeadSha` (from
+        `pull_request_read`) and `method: <pr.merge_method>` (`merge`, `squash`,
+        or `rebase`; default `merge`). Never pass `auto: true`.
+    -   **On OpenCode / CLI:**
+        ```bash
+        gh pr merge <url> --merge
+        ```
+        Use `--squash` or `--rebase` when `pr.merge_method` says so; default
+        `merge`. Never pass `--admin`, `--auto`, or `--delete-branch`. Branch
+        deletion stays in Section 9.3.
 9.  For `glab`, use `glab mr view` and `glab mr merge` with the same checks and
     the same confirmation.
 10. If the host rejects the merge (protection rules, conflicts, stale head),
@@ -840,10 +902,11 @@ uncommitted work without explicit confirmation.
 6.  Execute:
     -   **Verify Reported Work:** continue from Section 4.7 against the existing
         commits and report. Do not relaunch the subagent.
-    -   **Resume:** if `session_id` exists and the host supports resuming, resume
-        that session with the current failure or next-step context. Otherwise
-        launch a fresh subagent with the brief and the current commits. Continue
-        from Section 4.7.
+    -   **Resume:** on T3 Code with `delegate_task`, launch a fresh
+        `delegate_task` with the brief, failure/next-step context, and current
+        commits (never `t3_thread_send` on a delegate). On OpenCode (or a native
+        subagent that supports resuming), if `session_id` exists, resume that
+        session; otherwise launch a fresh subagent. Continue from Section 4.7.
     -   **Restart:** set the phase `pending`, remove `Result`, `Checkpoint`, and
         `Evidence`, keep the old evidence file (the new run overwrites it), remove
         the run file, commit `conductor(plan): Restart phase '<name>'`, and start
@@ -874,8 +937,9 @@ then `conductor/archive/<track-id>/metadata.json`.
         do not demand a base checkout.
 
 2.  **Refresh PR state:** For every `[x]` track with `pr_url` and every `[-]`
-    track with `revert_pr_url`, query the PR with the configured `pr.tool`
-    (default `gh`). For `gh`:
+    track with `revert_pr_url`, query the PR: on T3 Code, prefer
+    `pull_request_read`; on OpenCode or CLI fallback, use the configured
+    `pr.tool` (default `gh`). For `gh`:
 
     ```bash
     gh pr view <url> --json state,mergeCommit,headRefOid,mergedAt,url
@@ -915,11 +979,11 @@ then `conductor/archive/<track-id>/metadata.json`.
     Branches already deleted by Section 8.5 after an approved merge are not
     candidates and are not asked about again.
 
-    On hosts with a native question tool (OpenCode), present these
-    confirmations with it: one grouped call containing one single-choice
-    question per category (**All**, **Select**, **Skip**), and when the user
-    chooses **Select**, a follow-up multi-select question listing that
-    category's candidates. Use a plain Yes/No question for the unproven
+    On hosts with a native question tool (OpenCode, T3 Code, Antigravity),
+    present these confirmations with it: one grouped call containing one
+    single-choice question per category (**All**, **Select**, **Skip**), and
+    when the user chooses **Select**, a follow-up multi-select question listing
+    that category's candidates. Use a plain Yes/No question for the unproven
     squash-or-rebase confirmation in step 3. On other hosts, fall back to the
     Interaction Protocol: numbered options in text, one question at a time.
 
@@ -933,11 +997,12 @@ then `conductor/archive/<track-id>/metadata.json`.
         the current worktree's HEAD (`git checkout --detach`) after the deletion
         confirmation.
     -   If deletion fails because the branch is checked out in another
-        worktree, locate it with `git worktree list`. If it is not the main
-        worktree, detach its HEAD with `git -C <path> checkout --detach` and
-        retry the deletion. Never use `--force` there and never delete the
-        worktree directory. If it is the main worktree, stop and ask the user via the question tool
-        to switch it to another branch first.
+        worktree, locate it with `git worktree list` (and `t3_worktree_list` on
+        T3 Code). If it is not the main worktree, detach its HEAD with
+        `git -C <path> checkout --detach` and retry the deletion. Never use
+        `--force` there and never delete the worktree directory. If it is the
+        main worktree, stop and ask the user via the question tool to switch it
+        to another branch first.
     -   Never delete an unmerged branch, a branch whose non-`conductor/**`
         commits are newer than the PR head, or a branch belonging to a dirty
         worktree.
@@ -951,8 +1016,11 @@ then `conductor/archive/<track-id>/metadata.json`.
     project working directory during this track's work — dev servers, file
     watchers, and watch-mode test runners — so nothing keeps running from a
     deleted branch's checkout. On OpenCode, terminate the session's background
-    shells whose working directory is the project root. If a background process
-    cannot be attributed to this project, report it and leave it running.
+    shells whose working directory is the project root. On T3 Code, stop
+    project background tasks via `manage_task` and optionally ask whether to
+    settle the thread via `t3_thread_organize(action: "settle")` (which also
+    triggers `stopOnSettle` project scripts). If a background process cannot be
+    attributed to this project, report it and leave it running.
 
 8.  **No purge:** Never permanently delete an archived track. There is no
     automatic retention or purge step. A user who wants deletion must do it
@@ -990,9 +1058,9 @@ Wait for PR checks and offer a merge without redoing completion.
 -   Do not delete a branch without proven merge.
 -   Do not merge a PR without an explicit confirmation from the user.
 -   Never ask the user a decision question in plain text. Every question that
-    needs a choice, confirmation, or approval goes through the native
-    `question` tool on hosts that provide one; pure status updates stay as
-    text.
+    needs a choice, confirmation, or approval goes through the host's native
+    question tool (`question` on OpenCode, `ask_question` on T3 Code /
+    Antigravity) when provided; pure status updates stay as text.
 -   Do not pause between phases, before review, or before the PR to ask whether to continue. The only user stops are the steps that name the `question` tool; everything else proceeds autonomously, and defined failures stop with a report, not a question.
 -   Do not use `--admin`, `--auto`, or `--delete-branch` when merging.
 -   Do not use `git branch -D` without PR-merged proof and confirmation.

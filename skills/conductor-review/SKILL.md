@@ -16,7 +16,7 @@ be resolved as an issue. You do not archive or delete tracks.
 -   **Precise Execution:** Do not skip steps. Do not make assumptions about the project state; always verify via the terminal.
 -   **Tool Validation:** You MUST validate the success of every tool call. If a command fails, review the error, attempt to self-correct once, or halt and ask for guidance.
 -   **Path Integrity:** Always use relative paths starting from the project root (e.g., `conductor/tracks.md`).
--   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions.
+-   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions. Use the host's native question tool (`question` on OpenCode, `ask_question` on T3 Code / Antigravity) when available.
 -   **Sequential Questioning (CRITICAL):** When gathering information or asking the user questions, if a native tool is available to present multiple questions for structured answering (e.g., a modal or form tool), you may use it to group questions. However, if you are interacting via standard text chat, you MUST ask questions strictly one at a time and wait for the user's response before proceeding to the next question. Do NOT output multiple questions in a single chat response.
 -   **Reviewer Is Read-Only:** The reviewer subagent never edits files, commits, pushes, creates issues, or asks the user questions. Only you write `review.md` and append the fix phase.
 
@@ -161,10 +161,25 @@ Check that:
 
 ## 4. Launch the Reviewer
 
-1.  If `.opencode/agents/conductor-reviewer.md` exists, launch the
-    `conductor-reviewer` subagent.
-2.  Otherwise launch the host's general subagent (`general` in OpenCode), with
-    the read-only rules in the brief.
+1.  **On T3 Code:**
+    -   Call `orchestrator_capabilities` once per thread before the first
+        `delegate_task`.
+    -   Launch a read-only reviewer via `delegate_task(role: "review",
+        isolation: "shared", mode: "async")` — or the active provider's native
+        read-only subagent (such as `research`) when staying on the same
+        provider/model with default settings (checks were already run in
+        Section 3.1).
+    -   Follow a running delegate's `next` guidance and wait for reactive
+        wakeup; never poll `task_status`. On delta re-review (Section 7.3),
+        always launch a **new `delegate_task`** — never reuse via
+        `t3_thread_send`.
+    -   After the reviewer returns, verify `git status --porcelain` is still
+        clean (ignoring `.conductor/`) to confirm read-only compliance.
+2.  **On OpenCode (and other hosts):**
+    -   If `.opencode/agents/conductor-reviewer.md` exists, launch the
+        `conductor-reviewer` subagent.
+    -   Otherwise launch the host's general subagent (`general` in OpenCode),
+        with the read-only rules in the brief.
 3.  Give it:
     -   The diff range (or per-phase diffs for a large review).
     -   `spec.md`, `plan.md`, `product-guidelines.md`, `tech-stack.md`,
@@ -179,9 +194,9 @@ Check that:
 4.  Wait for its structured report. Do not let it edit files or create issues.
 5.  If the report contains a `needs` entry, run that exact command yourself —
     the primary holds the project's permissions — then re-invoke the reviewer
-    once with the output. If the same command is denied again, ask the user
-    with the question tool, naming the exact command. Never work around a
-    denial on the reviewer's behalf.
+    once with the output (a fresh `delegate_task` on T3 Code). If the same
+    command is denied again, ask the user with the question tool, naming the
+    exact command. Never work around a denial on the reviewer's behalf.
 
 ### 4.1 Validate Findings
 
@@ -430,7 +445,8 @@ If `review.issues.enabled` is false, record everything in `review.md` Debt.
 -   For a grouped Low issue, use a checklist of entries with `file:line` and a
     one-line fix.
 -   Record every issue URL in `review.md` Debt and in the PR template's
-    **Follow-ups** section.
+    **Follow-ups** section. On T3 Code, also call `link_issue` for each created
+    or linked issue URL so T3 Code shows it beside the thread.
 -   Commit the updated review artifact:
     `conductor(review): Record follow-up issues for track '<track-id>'` (or
     `... for revert of '<track-id>'` on a revert branch).

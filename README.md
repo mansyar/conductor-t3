@@ -1,4 +1,4 @@
-# Conductor Plugin
+# Conductor for T3 Code (Dual-Host: T3 Code + OpenCode)
 
 **Measure twice, code once.**
 
@@ -12,8 +12,36 @@ The lifecycle is:
 Setup -> Spec & Plan -> Branch -> Phases -> Evidence -> Review -> PR
 ```
 
-Conductor is host-agnostic Markdown. It works with Antigravity, Claude Code, and
-OpenCode, with native UI adapters where the host provides them.
+Conductor is host-agnostic Markdown with identical `conductor/` artifacts across
+**T3 Code**, **OpenCode**, **Antigravity**, and **Claude Code**. This repository
+builds on [`mansyar/conductor`](https://github.com/mansyar/conductor) to add
+first-class **T3 Code** native tool support while preserving 100% compatibility
+with standalone OpenCode and existing `conductor/workflow.md` configurations.
+
+### T3 Code Native Capabilities (Auto-Detected, Zero Schema Changes)
+
+When running inside T3 Code (`T3CODE_THREAD_ID`, `T3_ACP_MCP_ENDPOINT`, or
+`T3_ACP_MCP_CALL`), Conductor automatically maps its workflow onto T3 Code's
+native MCP tools with no changes to `conductor/workflow.md` or track artifacts:
+
+-   **Multi-provider delegation:** uses `orchestrator_capabilities`,
+    `delegate_task` (`role: "implementation" | "review"`), reactive wakeup
+    (no polling), fresh delegates on rework/re-review, and `task_cancel`.
+-   **Native PR, CI watch & issue linking:** prefers `pull_request_create`,
+    `pull_request_read`, `pull_request_update`, `pull_request_merge`
+    (race-safe via `expectedHeadSha`), event-driven `watch_pull_request` +
+    `ci_logs` + `unwatch_pull_request`, `link_pull_request` (when falling back
+    to `gh --attach`), and `link_issue`.
+-   **Shared browser media capture:** captures visual track demos via
+    `preview_open`, `preview_snapshot`, `preview_recording_start/stop`, and
+    `t3_preview_close` when `pr.media` is enabled.
+-   **Opt-in inline dashboards (`--ui`):** `conductor-status --ui` and
+    `conductor-roadmap --ui` render T3-themed HTML dashboards via
+    `html_preview` → `html_render` (standard Markdown stays the default).
+-   **Worktree, thread & secret integration:** inspects `t3_worktree_list` /
+    `t3_thread_list`, offers `t3_thread_organize("settle")` during cleanup,
+    optionally syncs project scripts via `t3_project_update`, and requests
+    credentials safely via `request_secret`.
 
 --------------------------------------------------------------------------------
 
@@ -65,7 +93,30 @@ branch-and-evidence workflow:
 
 ## Installation
 
-### 1. Antigravity
+### 1. T3 Code (Recommended)
+
+Install the skills into the portable `.agents/skills/` directory shared across
+T3 Code providers (Antigravity, Claude, Codex, OpenCode, etc.).
+
+Global install on Windows PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null
+Copy-Item -Recurse -Force skills\conductor-* "$HOME\.agents\skills\"
+```
+
+Global install on macOS / Linux:
+
+```bash
+mkdir -p ~/.agents/skills
+cp -R skills/conductor-* ~/.agents/skills/
+```
+
+For a project-local install, copy or symlink `skills/conductor-*` into
+`.agents/skills/` in the project root (and optionally copy
+`rules/conductor_t3code.md` into `.agents/rules/`).
+
+### 2. Antigravity
 
 End-user installation:
 
@@ -102,14 +153,14 @@ New-Item -ItemType Directory -Force ".agents\plugins" | Out-Null
 New-Item -ItemType Junction -Path ".agents\plugins\conductor" -Target "D:\path\to\conductor"
 ```
 
-### 2. Claude Code
+### 3. Claude Code
 
 ```bash
 /plugin marketplace add mansyar/conductor
 /plugin install conductor
 ```
 
-### 3. OpenCode
+### 4. OpenCode
 
 The skills are plain Markdown. Copy or link each `skills/conductor-*` folder into
 a directory listed in your OpenCode `skills` config. For the default global
@@ -588,6 +639,7 @@ There is no `git reset --hard` path.
 | `/conductor:conductor-setup` | Initialize context, workflow, style guides, and subagents. |
 | `/conductor:conductor-setup upgrade` | Upgrade a Conductor 1.x project without rewriting its context docs. |
 | `/conductor:conductor-roadmap` | Show the roadmap with joined live track state. |
+| `/conductor:conductor-roadmap --ui` | Show the roadmap as an inline T3 Code HTML board (text fallback elsewhere). |
 | `/conductor:conductor-roadmap add "..."` | Capture an idea (Now / Next / Later). |
 | `/conductor:conductor-roadmap refine RM-n` | Reorder, reprioritize, or re-depend an item. |
 | `/conductor:conductor-roadmap promote RM-n` | Turn an idea into a real track via `conductor-new-track`. |
@@ -610,6 +662,7 @@ There is no `git reset --hard` path.
 | `/conductor:conductor-status --doctor` | Check environment and Conductor integrity. |
 | `/conductor:conductor-status --pr` | Show PR, review, mergeability, and CI state. |
 | `/conductor:conductor-status --roadmap` | Show roadmap buckets with joined track state and drift checks. |
+| `/conductor:conductor-status --ui` | Render an inline T3 Code HTML dashboard (combinable with `--all`, `--pr`, `--roadmap`). |
 | `/conductor:conductor-revert phase N` | Revert a phase and later verified phases. |
 | `/conductor:conductor-revert review` | Revert the latest review-fix phase. |
 | `/conductor:conductor-revert track` | Delete an unmerged track or open a revert PR. |
@@ -618,14 +671,21 @@ There is no `git reset --hard` path.
 
 ## Host Support
 
--   **Antigravity:** native interactive modals through the rule adapter.
--   **Claude Code:** structured text choice menus.
+-   **T3 Code:** native `delegate_task` orchestration, `pull_request_*` +
+    event-driven `watch_pull_request` + `ci_logs`, `link_issue`, `preview_*`
+    media capture, `request_secret`, `t3_worktree_list`/`t3_thread_list`,
+    optional `t3_project_update` script sync, `AGENTS.md` block, and opt-in
+    `--ui` inline HTML dashboards via `html_render` (adapter in
+    `rules/conductor_t3code.md`).
 -   **OpenCode:** project-local `conductor-phase` and `conductor-reviewer`
-    subagents, with a `general` fallback when the agent files are absent, plus an
-    optional managed `AGENTS.md` block.
+    subagents, with a `general` fallback when the agent files are absent, the
+    optional `gui/` desktop side panel, plus an optional managed `AGENTS.md`
+    block.
+-   **Antigravity:** native interactive modals through `rules/conductor_antigravity.md`.
+-   **Claude Code:** structured text choice menus.
 
-All hosts use the same artifacts. The difference is only how the agent asks
-questions and which subagent it can launch.
+All hosts use the exact same `conductor/` artifacts and `workflow.md` schema.
+Projects can move freely between T3 Code and OpenCode without migration.
 
 --------------------------------------------------------------------------------
 

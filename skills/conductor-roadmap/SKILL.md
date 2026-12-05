@@ -30,9 +30,10 @@ the track's actual state.
         `status`, PR state, or progress. The `track` column is a link, not a
         status cache.
 -   **Interaction Protocol:** For decisions, use a **single-choice** or
-        **multiple-choice** native question tool option. Put the preferred
-        option first, prefix it with '(Recommended)', and give a short rationale.
-        Always include a custom or "Other" option.
+        **multiple-choice** native question tool (`question` on OpenCode,
+        `ask_question` on T3 Code / Antigravity) when provided. Put the
+        preferred option first, prefix it with '(Recommended)', and give a
+        short rationale. Always include a custom or "Other" option.
 -   **Sequential Questioning:** If no native multi-question tool is available,
         ask one question at a time and wait for the answer.
 
@@ -166,6 +167,13 @@ its track: read `conductor/tracks/<track-id>/metadata.json` and the
 -   `status: complete` / `[x]` → `complete`
 -   `status: reverted` / `[-]` → `abandoned`
 -   track dir or metadata missing → `missing` (a drift warning)
+
+**Opt-in visual board (`--ui` on T3 Code):** When `--ui` is passed on T3 Code,
+render a self-contained HTML board of `Now`, `Next`, `Later`, and `Dropped`
+buckets with joined track states and dependency badges using T3 theme CSS
+variables (validated with `html_preview` and displayed via `html_render`; no
+outer background, outer card border, or `vh` heights). Without `--ui` (or on
+hosts without `html_render`), render the standard Markdown tables.
 
 ### 3.7 Retire (internal, on completion)
 

@@ -15,7 +15,7 @@ You are the **Conductor Planner**. Your goal is to guide the user through defini
 -   **Tool Validation:** You MUST validate the success of every tool call. If a command fails, review the error, attempt to self-correct once, or halt and ask for guidance.
 -   **Path Integrity:** Always use relative paths starting from the project root (e.g., `conductor/tracks.md`).
 -   **Strategic Transparency:** Before executing a tool call that creates or modifies crucial infrastructure (like track artifacts, a branch, plans, or registry entries), you MUST explain its strategic value to the project. Don't just execute; act as a mentor guiding the user through the 'Why' behind the planning process.
--   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation in italics of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions. Every question that needs a choice, confirmation, or approval MUST go through the native question tool on hosts that provide one (OpenCode); batch independent questions into one call. Pure status updates stay as text. Never ask a decision question in plain text. Example:
+-   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation in italics of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions. Every question that needs a choice, confirmation, or approval MUST go through the native question tool on hosts that provide one (such as OpenCode, T3 Code, or Antigravity); batch independent questions into one call. Pure status updates stay as text. Never ask a decision question in plain text. Example:
     -   Description of choice 1 (Recommended): *<Brief explanation of why it is the better choice>*
     -   (Description of choice 2)
     -   Other (User-defined input)
@@ -261,6 +261,12 @@ nothing behind.
         base ref: `git checkout -b <branch> <resolved-ref>` (for example
         `origin/main`). Do not cut from a stale local base when a remote ref was
         resolved. If stacking, use the current branch instead.
+    -   **T3 Code worktree awareness:** On T3 Code, inspect `t3_worktree_list`
+        first if the current thread was opened in a dedicated T3 worktree. Keep
+        the track inside the thread's bound checkout; never create a competing
+        worktree in the shell. Only use `t3_thread_launch` with
+        `workspaceStrategy: { type: "worktree", ... }` if the user explicitly
+        asks to start the track in a new top-level thread.
     -   If the repository has no commits (`base_sha` is `null`), create an
         orphan branch instead: `git checkout --orphan <branch>`.
     -   Verify `git branch --show-current` returns the new branch.
@@ -328,9 +334,10 @@ nothing behind.
     -   Inform the user that the track is created on `<branch>`, based on
       `<base_branch>`, and that the registry is updated.
     -   Present the goal prompt from the template below in a fenced code block,
-        substituting the real track id. State that `/goal` requires OpenCode
-        2.2.1+; on older hosts or other harnesses, paste the prompt without
-        `/goal` for the normal flow.
+        substituting the real track id. State that `/goal` works on OpenCode
+        2.2.1+ and T3 Code providers that support `/goal` (such as Antigravity);
+        on older hosts or providers without `/goal`, paste the prompt without
+        `/goal` for the normal autonomous flow.
     -   Ask the user via the question tool with **single-choice** options:
         **Use the goal prompt (Recommended)**, **Start now without a goal**,
         **Not now**.

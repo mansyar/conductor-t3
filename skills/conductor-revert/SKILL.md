@@ -17,7 +17,7 @@ tracks.
 -   **Precise Execution:** Do not skip steps. Do not make assumptions about the project state; always verify via the terminal.
 -   **Tool Validation:** You MUST validate the success of every tool call. If a command fails, review the error, attempt to self-correct once, or halt and ask for guidance.
 -   **Path Integrity:** Always use relative paths starting from the project root (e.g., `conductor/tracks.md`).
--   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions.
+-   **Interaction Protocol:** When gathering information or asking for decisions, you MUST provide either **single-choice** or **multiple-choice** options based on context-aware suggestions. If a specific option is preferred based on project standards or best practices, list it first, prefix it with '(Recommended)', and provide a brief, context-rich explanation of why it is the better choice. You MUST always include a custom or "Other" option to allow user-defined input. Avoid asking raw, open-ended questions without suggestions. Use the host's native question tool (`question` on OpenCode, `ask_question` on T3 Code / Antigravity) when available.
 -   **Sequential Questioning (CRITICAL):** When gathering information or asking the user questions, if a native tool is available to present multiple questions for structured answering (e.g., a modal or form tool), you may use it to group questions. However, if you are interacting via standard text chat, you MUST ask questions strictly one at a time and wait for the user's response before proceeding to the next question. Do NOT output multiple questions in a single chat response.
 -   **No History Rewrite:** Never run `git reset --hard`, `git clean`, or a force push. Revert creates new commits. Unmerged tracks are undone by deleting the branch, not by rewriting shared history.
 -   **State Ownership:** Only you update the plan state, metadata, registry, and review artifact during a revert. Phase and review subagents are not involved in the revert itself.
@@ -88,10 +88,10 @@ tree.
     -   If the branch exists, `git merge-base --is-ancestor <branch> <base>`.
     -   If the branch was deleted, use `git log <base>` for the merge or squash
       commit, plus the live PR state when `pr_url` exists.
--   Live PR state: if the configured `pr.tool` is available and `pr_url` exists,
-    use its PR/MR view command (`gh pr view <url> --json state,mergeCommit` for
-    GitHub) to confirm the merge. Do not block on a network or auth failure;
-    report that the state could not be confirmed.
+-   Live PR state: if `pr_url` exists, prefer `pull_request_read` on T3 Code,
+    otherwise use the configured `pr.tool` (`gh pr view <url> --json
+    state,mergeCommit` for GitHub) to confirm the merge. Do not block on a
+    network or auth failure; report that the state could not be confirmed.
 
 ### 3.3 Phase Revert Preflight
 
@@ -128,8 +128,9 @@ tree.
     confirmation.
 -   **Unmerged:** confirm via the question tool that the branch is not merged. If a PR is open, confirm via the question tool whether to close it.
 -   **Merged:** find the merge or squash commit:
-    1.  Query the configured `pr.tool` for the merge commit (`gh pr view
-        <pr_url> --json mergeCommit` for GitHub) when available.
+    1.  Query the PR for the merge commit (`pull_request_read` on T3 Code, or
+        the configured `pr.tool` such as `gh pr view <pr_url> --json
+        mergeCommit`) when available.
     2.  `git log --oneline --merges --grep "<track-id>" <base>`.
     3.  `git log --oneline <base> --grep "<track title>"`.
     4.  Ask the user to confirm the commit via the question tool. Do not revert an ambiguous commit.
@@ -268,6 +269,8 @@ Use branch deletion, not `git revert`.
 2.  If a PR is open, ask via the question tool:
     -   **Close PR and delete the branch (Recommended).**
     -   **Close PR only** — keep the branch for audit.
+    On T3 Code, prefer `pull_request_update(state: "closed")` to close the PR;
+    on OpenCode or CLI fallback, use `gh pr close` / `glab mr close`.
 3.  If the choice is **Close PR and delete the branch**:
     -   Check out the base branch. If it is checked out in another worktree,
         detach this worktree's HEAD (`git checkout --detach`) and make any
@@ -364,19 +367,25 @@ Use a reviewed revert PR.
 10. Write the PR body to `<resolved-track-dir>/revert-pr.md` from
     `assets/revert-pr-template.md`, then stage and commit it:
     `conductor(revert): Add revert PR body for track '<track-id>'`.
-11. Push and create the PR with `pr.tool` (default `gh`) and
-    `pr.base or base_branch`:
-    ```bash
-    git push -u origin revert/<track-id>
-    gh pr create \
-      --base <pr.base or base_branch> \
-      --head revert/<track-id> \
-      --title "revert(<scope>): <track title>" \
-      --body-file <resolved-track-dir>/revert-pr.md
-    ```
-    For `glab`, use the equivalent merge-request command. If PR creation fails,
-    stop and leave the revert branch for inspection. Leave `revert_pr_url`
-    null and report that the revert PR must be opened manually.
+11. Push and create the PR with `pr.base or base_branch`:
+    -   **On T3 Code:** prefer `pull_request_create` with `head: "revert/<track-id>"`,
+        `base: <pr.base or base_branch>`, `title: "revert(<scope>): <track title>"`,
+        and `body` read from `<resolved-track-dir>/revert-pr.md`. It pushes,
+        opens, and links the revert PR automatically. If using `gh` instead,
+        immediately call `link_pull_request` with the full PR URL.
+    -   **On OpenCode / CLI fallback (`pr.tool`, default `gh`):**
+        ```bash
+        git push -u origin revert/<track-id>
+        gh pr create \
+          --base <pr.base or base_branch> \
+          --head revert/<track-id> \
+          --title "revert(<scope>): <track title>" \
+          --body-file <resolved-track-dir>/revert-pr.md
+        ```
+        For `glab`, use the equivalent merge-request command. If PR creation
+        fails, stop and leave the revert branch for inspection. Leave
+        `revert_pr_url` null and report that the revert PR must be opened
+        manually.
 12. Record `revert_pr_url` in metadata, commit
     `conductor(revert): Record revert PR for track '<track-id>'`, and push. This
     is metadata-only and does not require re-review.
@@ -445,6 +454,7 @@ Report:
     delete one.
 -   Never mark a reverted track `[x]`. The registry marker is `[-]`.
 -   Never ask the user a decision question in plain text. Every confirmation in
-    Sections 2 through 6 goes through the native `question` tool on hosts that
-    provide one; pure status updates stay as text. On hosts without the tool,
-    use numbered text options, one question at a time.
+    Sections 2 through 6 goes through the host's native question tool
+    (`question` on OpenCode, `ask_question` on T3 Code / Antigravity) when
+    provided; pure status updates stay as text. On hosts without the tool, use
+    numbered text options, one question at a time.
