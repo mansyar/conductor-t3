@@ -16,9 +16,14 @@ These operational rules apply whenever Conductor skills run inside **T3 Code** (
 ## 2. Subagent Orchestration (`conductor-implement` & `conductor-review`)
 
 -   **Capability Discovery:** Call `orchestrator_capabilities` once per thread before the first `delegate_task`. Re-call only after an error or a user-requested provider change.
+-   **3-Tier Target Routing (`agents.phase` & `agents.reviewer`):**
+    1. **Per-run user override** in the prompt (e.g., naming `opencode` or `antigravity` + model/options) always wins.
+    2. **Optional `agents.phase` / `agents.reviewer`** in `conductor/workflow.md`: `"inherit"` (default when absent), `"ask"` (prompt once per track/review with live enabled providers/models from `orchestrator_capabilities`), `"<provider>"`, or `"<provider>:<model>"`.
+    3. **Default:** `"inherit"`.
+    -   Validate any non-`"inherit"` target against `orchestrator_capabilities`. If unavailable or disabled, report it and ask — never switch unasked or silently fall back.
 -   **Launch Dispatch:**
-    -   Use **`delegate_task`** (`role: "implementation"` for phases, `role: "review"` for reviews, `isolation: "shared"`, `mode: "async"`) when routing to another provider/model, using custom options, running in background, or when preferred for app-owned orchestration.
-    -   Use the active provider's **native subagent tool** when staying on the same provider and model with no extra settings (e.g., `invoke_subagent` on Antigravity, `Agent` on Claude, `spawn_agent` on Codex).
+    -   Use **`delegate_task`** (`role: "implementation"` for phases, `role: "review"` for reviews, `isolation: "shared"`, `mode: "async"`, with `target: { providerInstanceId, model, options }`) when routing to another provider/model, using custom options, running in background, or when preferred for app-owned orchestration.
+    -   Use the active provider's **native subagent tool** when target is `"inherit"` (same provider and model with no extra settings, e.g., `invoke_subagent` on Antigravity, `Agent` on Claude, `spawn_agent` on Codex).
 -   **No Polling:** Follow a running delegate's `next` guidance and wait for reactive wakeup. Never poll `task_status`, sleep, or loop. Cancel an unneeded or replaced delegate with `task_cancel`.
 -   **Fresh Delegate on Rework / Re-Review:** Per T3 Code orchestration rules, every rework attempt or delta re-review using `delegate_task` MUST be a **new `delegate_task`** containing the updated brief, failure output, and current commits — never `t3_thread_send` to a finished child thread.
 -   **State Enforcement:** Because T3 Code delegates do not use `.opencode/agents/` YAML allowlists, the primary agent MUST verify in independent verification (§4.7) that `git diff --name-only <phase_base>..HEAD` touches no files under `conductor/` other than the phase's own evidence file, and after review (§4) that `git status --porcelain` is clean.

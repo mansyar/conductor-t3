@@ -68,6 +68,9 @@ pr:
   watch_ci: false
   watch_timeout_minutes: 15
   merge_method: "merge"
+agents:
+  phase: "{{PHASE_AGENT}}"
+  reviewer: "{{REVIEWER_AGENT}}"
 ```
 
 ## Development Commands

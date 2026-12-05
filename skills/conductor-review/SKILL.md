@@ -37,7 +37,8 @@ be resolved as an issue. You do not archive or delete tracks.
 3.  **Read the Workflow Config:** Read `## Workflow Config` and
     `## Verification Strategy` from `workflow.md`. You need the commands,
     coverage gate, verification layers, `verification.retry`, `review.strict`,
-    and `review.issues`.
+    `review.issues`, and optional `agents.reviewer` (default `"inherit"` when
+    absent).
 4.  **Load Style Guides:** Read every `.md` file in
     `conductor/code_styleguides/` that applies to the changed languages.
 5.  **Load the Track:** Read `metadata.json`, `spec.md`, and `plan.md`.
@@ -162,13 +163,26 @@ Check that:
 ## 4. Launch the Reviewer
 
 1.  **On T3 Code:**
+    -   Resolve the reviewer target using 3-tier precedence:
+        1. **Explicit user override** in the prompt (naming a provider, model,
+           or options for review).
+        2. **`agents.reviewer`** from `conductor/workflow.md` (`"inherit"`,
+           `"ask"`, `"<provider>"`, or `"<provider>:<model>"`).
+        3. **Default:** `"inherit"`.
     -   Call `orchestrator_capabilities` once per thread before the first
         `delegate_task`.
-    -   Launch a read-only reviewer via `delegate_task(role: "review",
-        isolation: "shared", mode: "async")` — or the active provider's native
-        read-only subagent (such as `research`) when staying on the same
-        provider/model with default settings (checks were already run in
-        Section 3.1).
+    -   If the effective value is `"ask"` (and not overridden in the prompt),
+        ask once per review run via the native question tool, listing `Inherit
+        current` plus each enabled provider/model with `canRunChildTask: true`.
+    -   If a specific provider or model was requested or configured, verify it
+        is enabled in `orchestrator_capabilities`. If unavailable, stop and
+        report it — never silently switch or fall back.
+    -   When target is `"inherit"` (same provider/model, default settings), use
+        the active provider's native read-only subagent (such as `research`,
+        since checks were already run in Section 3.1) or `delegate_task`; when
+        targeting another provider, model, or options, pass
+        `target: { providerInstanceId, model, options }` to
+        `delegate_task(role: "review", isolation: "shared", mode: "async")`.
     -   Follow a running delegate's `next` guidance and wait for reactive
         wakeup; never poll `task_status`. On delta re-review (Section 7.3),
         always launch a **new `delegate_task`** — never reuse via

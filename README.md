@@ -18,15 +18,29 @@ builds on [`mansyar/conductor`](https://github.com/mansyar/conductor) to add
 first-class **T3 Code** native tool support while preserving 100% compatibility
 with standalone OpenCode and existing `conductor/workflow.md` configurations.
 
-### T3 Code Native Capabilities (Auto-Detected, Zero Schema Changes)
+### T3 Code Native Capabilities (Auto-Detected)
 
 When running inside T3 Code (`T3CODE_THREAD_ID`, `T3_ACP_MCP_ENDPOINT`, or
 `T3_ACP_MCP_CALL`), Conductor automatically maps its workflow onto T3 Code's
-native MCP tools with no changes to `conductor/workflow.md` or track artifacts:
+native MCP tools while keeping existing `conductor/workflow.md` files and track
+artifacts 100% backward-compatible:
 
--   **Multi-provider delegation:** uses `orchestrator_capabilities`,
-    `delegate_task` (`role: "implementation" | "review"`), reactive wakeup
-    (no polling), fresh delegates on rework/re-review, and `task_cancel`.
+-   **Multi-provider delegation & subagent routing:** uses
+    `orchestrator_capabilities`, `delegate_task` (`role: "implementation" |
+    "review"`), reactive wakeup (no polling), fresh delegates on
+    rework/re-review, and `task_cancel`. Choose which provider/model runs
+    phases or reviews via 3-tier precedence:
+    1. **Per-run override** in your prompt (e.g., *"implement this track using
+       `opencode` (`opencode-go/deepseek-v4.1-flash`)"*).
+    2. **Optional `agents:` block** in `conductor/workflow.md`:
+       ```yaml
+       agents:
+         phase: "ask"        # "inherit" (default) | "ask" | "<provider>" | "<provider>:<model>"
+         reviewer: "inherit" # "inherit" (default) | "ask" | "<provider>" | "<provider>:<model>"
+       ```
+       (`"ask"` prompts once per track with live enabled providers/models;
+       standalone OpenCode ignores `agents:` and keeps `.opencode/agents/`.)
+    3. **Default:** `"inherit"` (existing projects need no refresh).
 -   **Native PR, CI watch & issue linking:** prefers `pull_request_create`,
     `pull_request_read`, `pull_request_update`, `pull_request_merge`
     (race-safe via `expectedHeadSha`), event-driven `watch_pull_request` +
@@ -241,8 +255,8 @@ A missing key is not a problem in the meantime. Every optional key has a
 documented default, so a project configured before a key existed keeps working:
 `conductor-implement`, `conductor-status`, and `conductor-revert` each apply
 the default when a key is absent (`pr.media` → `always`, `pr.watch_ci` →
-`false`, `pr.merge_method` → `merge`, `pr.base` → `git.base_branch`, and so
-on).
+`false`, `pr.merge_method` → `merge`, `pr.base` → `git.base_branch`,
+`agents.phase` → `inherit`, `agents.reviewer` → `inherit`, and so on).
 
 --------------------------------------------------------------------------------
 

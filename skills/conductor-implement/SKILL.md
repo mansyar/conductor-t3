@@ -100,12 +100,14 @@ interpret `continue` as merge approval.
         `conductor/tracks/<track-id>/verification/` and `.conductor/evidence/`.
     -   `review.strict`, `review.issues`
     -   `pr.enabled`, `pr.tool`, `pr.base`, `pr.media`
+    -   `agents.phase`, `agents.reviewer` (optional; T3 Code subagent routing)
     -   **Defaults for absent keys:** a project configured before a key existed
         keeps working without a refresh. `pr.enabled` → `true`, `pr.tool` →
         `gh`, `pr.base` → `git.base_branch`, `pr.media` → `always`,
         `pr.watch_ci` → `false`, `pr.watch_timeout_minutes` → `15`,
         `pr.merge_method` → `merge`, `git.base_branch` → `main`,
-        `git.fetch` → `true`.
+        `git.fetch` → `true`, `agents.phase` → `"inherit"`,
+        `agents.reviewer` → `"inherit"`.
 4.  **Load Style Guides:** List `conductor/code_styleguides/`. Pass the relevant
     guides to the phase subagent.
 
@@ -139,8 +141,28 @@ interpret `continue` as merge approval.
     -   If the request names a track, find a unique match by ID or title.
     -   If no track is available, announce that there is nothing to implement and
         HALT.
-4.  **Confirm:** Show the track ID, title, branch, and current phase. Ask for
-    confirmation with a **Yes/No question** via the question tool when the selection was inferred.
+4.  **Confirm (and Resolve T3 Subagent Target):** Show the track ID, title,
+    branch, and current phase. Ask for confirmation with a **Yes/No question**
+    via the question tool when the selection was inferred.
+    -   **On T3 Code, resolve the phase subagent target once for this track**
+        using 3-tier precedence:
+        1. **Explicit user override** in the prompt (e.g., `--agent opencode`,
+           `--agent opencode:opencode-go/deepseek-v4.1-flash`, or natural
+           language naming a provider/model/options).
+        2. **`agents.phase`** from `conductor/workflow.md` (`"inherit"`,
+           `"ask"`, `"<provider>"`, or `"<provider>:<model>"`).
+        3. **Default:** `"inherit"`.
+    -   If the effective value is `"ask"` (and not overridden in the prompt),
+        call `orchestrator_capabilities` once and include one **single-choice
+        question** (batched into the track confirmation modal when inferred)
+        listing `Inherit current (<provider> — <model>)` plus each enabled
+        provider/model with `canRunChildTask: true`. Ask **once per track** —
+        every phase in this run reuses the chosen target without pausing again.
+    -   If a specific provider or model was requested or configured, verify it
+        is enabled in `orchestrator_capabilities`. If unavailable, report it
+        clearly and ask the user how to proceed; never switch providers/models
+        unasked.
+    -   On standalone OpenCode, ignore `agents:` and use `.opencode/agents/`.
 5.  **Read `metadata.json`:** Require `id`, `type`, `status`, `branch`,
     `base_branch`, and `base_sha`. `base_sha` may be `null` only when the
     repository has no commits. If `branch` is missing, this is a legacy track;
@@ -389,15 +411,23 @@ evidence paths; deviations; and notes.
 
 -   **On T3 Code:**
     -   Call `orchestrator_capabilities` once per thread before the first
-        `delegate_task`.
-    -   Launch the phase using `delegate_task` (`role: "implementation"`,
-        `isolation: "shared"`, `mode: "async"`) — or the active provider's
-        native subagent when staying on the same provider and model with no
-        extra settings.
+        `delegate_task` (reuse the result if already fetched in Section 2).
+    -   Apply the phase target resolved in Section 2:
+        -   If the target is `"inherit"` (same provider, same model, and no
+            extra options), use the active provider's native subagent tool (or
+            `delegate_task` inheriting defaults).
+        -   If the target specifies another provider, another model, or custom
+            options (e.g., `opencode` / `opencode:opencode-go/deepseek-v4.1-flash`
+            with `options`), launch via `delegate_task` with
+            `role: "implementation"`, `isolation: "shared"`, `mode: "async"`,
+            and `target: { providerInstanceId, model, options }`.
+        -   If a requested provider or model is unavailable, stop and report it
+            — never silently fall back to another provider, native tool, or CLI.
     -   Follow a running delegate's `next` guidance and wait for reactive
         wakeup. Never poll `task_status`. Record the returned `taskId` (or
         native subagent ID) in `.conductor/runs/<track-id>.json`'s `session_id`
-        field. Use `task_cancel` if a delegate must be aborted or replaced.
+        field (and optional `target` if non-inherited). Use `task_cancel` if a
+        delegate must be aborted or replaced.
 -   **On OpenCode (and other hosts):**
     -   If `.opencode/agents/conductor-phase.md` exists, launch the
         `conductor-phase` subagent.

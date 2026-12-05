@@ -276,6 +276,13 @@ project-specific document, not a generic copy.
       version.
     - Review policy: strict mode, whether deferred findings become GitHub issues,
       minimum issue severity, whether Low findings are grouped, and issue labels
+    - Subagent routing (T3 Code only): default target for `agents.phase` and
+      `agents.reviewer` — `"inherit"` (Recommended for zero prompts: use the
+      active thread's provider/model), `"ask"` (choose live from enabled T3
+      providers/models once per track), or `"<provider>"` /
+      `"<provider>:<model>"` (e.g., `opencode:opencode-go/deepseek-v4.1-flash`).
+      On standalone OpenCode or other hosts, set both to `"inherit"` without
+      asking (OpenCode uses `.opencode/agents/`).
     - Documentation sync expectations
     - Release/deployment flow
     - Any project-specific verification steps
@@ -337,10 +344,12 @@ uses T3 Code's native orchestration when running inside T3 Code:
      `delegate_task` (or the active provider's native subagent) directly — do
      not require `.opencode/agents/` files unless the project already uses
      standalone OpenCode too. Call `orchestrator_capabilities` once to confirm
-     available providers/models and report them. Optionally ask via the question
-     tool whether to sync the inferred `dev`, `test`, `lint`, and `build`
-     commands into T3 Code project scripts via `t3_project_update`. If the
-     project does not also use `.opencode/`, skip steps 2–6 below.
+     available providers/models, validate any pinned `agents.phase` /
+     `agents.reviewer` targets from `workflow.md`, and report them. Optionally
+     ask via the question tool whether to sync the inferred `dev`, `test`,
+     `lint`, and `build` commands into T3 Code project scripts via
+     `t3_project_update`. If the project does not also use `.opencode/`, skip
+     steps 2–6 below.
    - **Standalone OpenCode:** Detected when NOT on T3 Code and running inside
      OpenCode (`OPENCODE`, `OPENCODE_SESSION_ID`, or `AI_AGENT=opencode` is
      set), or when the project root contains `.opencode/`, `opencode.json`, or
