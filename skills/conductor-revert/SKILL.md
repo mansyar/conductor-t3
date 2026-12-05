@@ -110,7 +110,8 @@ tree.
 4.  The phase must have a `Checkpoint` in `plan.md`. If it is missing, stop and
     ask the user via the question tool to repair the plan or identify the phase commit. Do not infer
     the phase commit from a later checkpoint.
-5.  The checkpoint commit must exist:
+5.  The checkpoint commit (or every commit in a `<first>..<last>` range when
+    the phase was not squashed) must exist:
     `git cat-file -e <sha>^{commit}`.
 6.  The track must be unmerged. If it is already merged, stop and use the
     whole-track revert flow instead; do not add phase-revert commits to a merged
@@ -166,8 +167,14 @@ Ask for confirmation via the question tool with **Proceed**, **Revise**, or **Ca
 
 ### 5.1 Revert the Code
 
-Run `git revert --no-edit <checkpoint>` for each commit in the cascade list,
-newest first.
+For each phase in the cascade list, newest first:
+
+-   If `**Checkpoint:**` is a single SHA `<sha>`, run
+    `git revert --no-edit <sha>`.
+-   If `**Checkpoint:**` is an un-squashed range `<first>..<last>`, list its
+    commits newest first (`git rev-list <first>^..<last>`) and revert all of
+    them with `git revert --no-edit <commits>` so no earlier task commits from
+    that phase remain behind.
 
 -   If a revert conflicts:
     1.  Stop.
@@ -176,10 +183,11 @@ newest first.
     4.  On abort, run `git revert --abort`. Do not update the plan.
     5.  On manual resolution, wait for the user, then `git revert --continue`.
 -   Record each new revert commit SHA.
--   The phase checkpoint commit also contained the evidence file. Restore it so
-    the audit trail survives:
+-   The phase checkpoint commit (or the `<last>` commit in an un-squashed
+    range) also contained the evidence file. Restore it so the audit trail
+    survives:
     ```bash
-    git checkout <checkpoint> -- \
+    git checkout <checkpoint-or-last-sha> -- \
       conductor/tracks/<track-id>/verification/phase-<n>.md
     ```
 
@@ -354,20 +362,19 @@ Use a reviewed revert PR.
     `conductor/tracks/<track-id>`.
 6.  Run the configured checks.
 7.  Stage the reverted files, restored artifacts, metadata, registry, and revert
-    record. Commit and capture the SHA:
+    record. Commit and capture the SHA (`revert_sha`):
     ```text
     conductor(revert): Mark track '<track-id>' as reverted
     ```
-8.  Record `revert_commit: "<sha>"` in metadata and commit the state:
-    `conductor(revert): Record revert commit for track '<track-id>'`.
-9.  Run `conductor-review` on the revert branch with the explicit
+8.  Run `conductor-review` on the revert branch with the explicit
     `<base>..HEAD` range. It writes `<resolved-track-dir>/revert-review.md`,
     preserving the original review. The revert PR must be reviewed before it is
     opened.
-10. Write the PR body to `<resolved-track-dir>/revert-pr.md` from
-    `assets/revert-pr-template.md`, then stage and commit it:
-    `conductor(revert): Add revert PR body for track '<track-id>'`.
-11. Push and create the PR with `pr.base or base_branch`:
+9.  Write the PR body to `<resolved-track-dir>/revert-pr.md` from
+    `assets/revert-pr-template.md`, set `revert_commit: "<revert_sha>"` in
+    metadata, and stage + commit both together:
+    `conductor(revert): Prepare revert PR for track '<track-id>'`.
+10. Push and create the PR with `pr.base or base_branch`:
     -   **On T3 Code:** prefer `pull_request_create` with `head: "revert/<track-id>"`,
         `base: <pr.base or base_branch>`, `title: "revert(<scope>): <track title>"`,
         and `body` read from `<resolved-track-dir>/revert-pr.md`. It pushes,
@@ -386,16 +393,16 @@ Use a reviewed revert PR.
         fails, stop and leave the revert branch for inspection. Leave
         `revert_pr_url` null and report that the revert PR must be opened
         manually.
-12. Record `revert_pr_url` in metadata, commit
+11. Record `revert_pr_url` in metadata, commit
     `conductor(revert): Record revert PR for track '<track-id>'`, and push. This
     is metadata-only and does not require re-review.
-13. The revert PR body covers:
+12. The revert PR body covers:
     -   What is being reverted and why.
     -   The original PR and track links.
     -   The revert commit(s).
     -   Verification results.
     -   Risks and any data or migration notes.
-14. Do not move the track into or out of the archive. The revert PR already
+13. Do not move the track into or out of the archive. The revert PR already
     carries the `[-]` marker and the metadata update; after it merges, run
     `conductor-implement cleanup` to delete the revert branch.
 

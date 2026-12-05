@@ -104,7 +104,17 @@ Exclude `conductor/` from the code diff and from the line-count volume:
 
 ### 3.1 Run the Configured Checks
 
-Run the exact commands from the Workflow Config:
+**Freshness reuse (avoid redundant test/build runs):** Before re-running every
+check from scratch, inspect `conductor/tracks/<track-id>/verification/integrated.md`
+when present. If `integrated.md` passed all required layers AND
+`git diff --name-only <integrated-commit>..HEAD -- . ':!conductor'` is empty
+(meaning zero application or test code changed since integrated verification
+ran), reuse those verified check results (citing `integrated.md` and
+`<integrated-commit>`) instead of re-running the identical suite. Only run
+configured checks that are missing from `integrated.md` or whenever code
+changed after `<integrated-commit>`.
+
+Otherwise, run the exact commands from the Workflow Config:
 
 -   test
 -   coverage (if configured)
@@ -332,6 +342,25 @@ re-run the checks, rewrite `revert-review.md`, and commit:
 Then re-review. The revert branch stays owned by `conductor-revert`.
 
 For a normal track review, if there are fixable findings:
+
+**Trivial-Fix Fast Path (1–3 small mechanical findings):** When all fixable
+findings are localized, mechanical, and low-risk (at most 3 findings across 1–2
+files — e.g., a typo, missing null guard, unused import, or small test/style
+fix with no design or behavioral ambiguity — and no `Critical` findings), the
+primary agent may fix them directly without spinning up a phase delegate:
+
+1.  Apply the minimal root-cause fix and add/update any relevant test.
+2.  Run the affected configured checks (test, lint, typecheck, build) and
+    confirm they exit `0`.
+3.  Write `conductor/tracks/<track-id>/verification/phase-R<n>.md` with the
+    checks and findings resolved, update `review.md` History, and commit:
+    `fix(conductor): Resolve review findings <F-ids> for track '<track-id>'`.
+4.  Emit `CONDUCTOR_PROGRESS gate=review-fix round=<n> status=verified evidence=conductor/tracks/<track-id>/verification/phase-R<n>.md`
+    and proceed to Section 7.3 (delta re-review if any `High` finding was
+    fixed, or directly record `PASS` / `PASS WITH FINDINGS` if only
+    `Medium`/`Low` mechanical nits were resolved and all checks pass).
+
+**Full Fix Phase (substantial, multi-file, or Critical findings):**
 
 1.  Append to `plan.md` and set `metadata.review_verdict` to `"BLOCK"`:
 

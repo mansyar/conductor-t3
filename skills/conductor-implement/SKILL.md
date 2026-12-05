@@ -224,8 +224,12 @@ If the track is already `in_progress`, resume without duplicating the commit.
 
 ## 4. Phase Execution Loop
 
-Phases run **sequentially in plan order** in this version. `Depends on` and
-`Touches` are still enforced so independent phases can be parallelized later.
+Phases run **sequentially in plan order** by default. `Depends on` and `Touches`
+are strictly enforced. On T3 Code, when the user explicitly asks to parallelize
+independent phases whose `Depends on` are satisfied and whose `Touches` are
+strictly disjoint, you may launch them concurrently via `delegate_task` with
+`isolation: "worktree"` (or separate checkouts), then verify and integrate their
+commits cleanly in plan order before marking each phase `verified`.
 
 ### 4.1 Read and Validate the Plan
 
@@ -288,12 +292,13 @@ and `Evidence`, and commit the state before starting. Keep the old evidence file
 the new run overwrites it. If review already passed, it is now superseded and
 must be re-run.
 
-### 4.4 Mark the Phase In Progress
+### 4.4 Record the Phase Run State
 
-1.  Set `**Status:** in_progress` in `plan.md`.
-2.  Commit: `conductor(plan): Mark phase '<name>' as in progress`.
-3.  Record `phase_base` = current `HEAD`.
-4.  Write `.conductor/runs/<track-id>.json`:
+Live `in_progress` state lives in `.conductor/runs/<track-id>.json` rather than
+adding a noisy per-phase `in_progress` commit to Git history.
+
+1.  Record `phase_base` = current `HEAD`.
+2.  Write `.conductor/runs/<track-id>.json`:
     ```json
     {
       "track": "<track-id>",
@@ -304,6 +309,7 @@ must be re-run.
       "status": "running",
       "attempts": 0,
       "session_id": null,
+      "target": null,
       "brief": ".conductor/runs/<track-id>/phase-1-brief.md",
       "last_report": null,
       "started_at": "<ISO timestamp>",
@@ -311,10 +317,10 @@ must be re-run.
     }
     ```
 
-If the phase is already `in_progress` (resume or rework), do not duplicate the
-state commit. Use the previous phase's checkpoint as `phase_base`; if it is
-missing, use the commit before the phase's first reported task commit. Update
-the existing run file instead of creating a second one.
+If resuming or reworking a phase (including a legacy plan where `**Status:**
+in_progress` was already committed), keep the existing `phase_base` from the run
+file (or the previous phase's checkpoint / commit before the phase's first
+reported task commit) and update the existing run file in place.
 
 ### 4.5 Build the Subagent Brief
 
@@ -506,7 +512,10 @@ If any check fails, go to Section 4.9.
     ```
     Use the track type (`feat`, `fix`, `chore`, `refactor`) and a short scope.
 3.  **Checkpoint:** Record the new commit's short SHA. If the guard prevented a
-    squash, use the last commit in the range (`git rev-parse --short HEAD`).
+    squash, record the full phase commit range
+    `<first-phase-sha>..<last-phase-sha>` (using the first and last commits in
+    `<phase_base>..HEAD`) so `conductor-revert` reverts the entire phase instead
+    of only the last task commit.
 4.  **Update `plan.md`:**
     -   Mark every accepted task and sub-task `[x]`.
     -   Set `**Status:** verified`.
@@ -653,281 +662,11 @@ commits after the merge — cleanup only deletes branches.
     until the completion commit.
 4.  Do not commit yet.
 
-### 8.2 Generate the PR Body
+### 8.2–8.5 PR Body, Media, Push, Archive, CI Watch & Merge
 
-Read `conductor-implement/assets/pr-template.md` and fill it from:
-`metadata.json`, `plan.md`, the phase evidence files, `review.md`, and the final
-diff. Write `conductor/tracks/<track-id>/pr.md`.
-
-**Media (optional, visual tracks only):**
-
-1.  Read `pr.media` from the Workflow Config. `never` → skip this whole block.
-2.  Decide whether the track is visual: the spec, the plan, or the phase goals
-    mention UI, screen, layout, chart, animation, or a rendered result. A
-    non-visual track skips this block.
-3.  For a visual track: before capturing, verify that upload is supported
-    (`pr.tool` is `gh` and `gh --version` is 2.99.0 or later — media upload is
-    GitHub CLI 2.99.0+ only). If `pr.tool` is not `gh`, skip media and say so;
-    if `gh` is too old, warn the user before capturing and ask whether to skip
-    media or wait for an upgrade. Otherwise, with `pr.media: "always"`, capture
-    the demo without asking. With `pr.media: "ask"`, ask once: "Include a visual
-    demo in the PR body?" **No** → skip the block and leave the `## Media`
-    section out of `pr.md`. **Yes** → continue.
-4.  Capture the demo with the tooling the host provides — on T3 Code, use the
-    shared browser tools (`preview_open` with
-    `target: { kind: "environment-port", port }`, `preview_snapshot(save: true)`
-    for screenshots, or `preview_recording_start` / `preview_recording_stop` for
-    recordings, then `t3_preview_close` for any tab you opened); on OpenCode or
-    other hosts, use a browser tool, Playwright, or an installed Playwright CLI.
-    Prefer a short GIF of the affected flow; a single screenshot is enough for a
-    static layout change.
-    -   Save it under `.conductor/media/<track-id>/`. Never commit media to the
-        repository: binary files on a long-lived branch bloat every future
-        clone.
-    -   Keep it small: at or below 10 MB, at most 10 fps, a few seconds long.
-        Prefer GIF over MP4 unless the user asks for video.
-    -   Capture against the branch under review, and note the commit SHA the
-        capture demonstrates.
-    -   When the host has no capture tooling, say so and skip the media. Never
-        fabricate an image and never reference a file that was not captured.
-5.  Reference the file in `pr.md` with a path relative to the repository root
-    and an alt text, for example
-    `![Login error state](.conductor/media/<track-id>/login-error.png)`.
-    Section 8.3 uploads it and rewrites the reference to a hosted URL.
-
-### 8.3 Push and Open the PR
-
-1.  Detect a remote with `git remote`. If there is no remote, go to Section 8.4
-    with `pr_url: null`; the completion commit is the deliverable.
-2.  Push: `git push -u origin <branch>` (or `git push` when the upstream is
-    already set).
-3.  Read `pr.enabled`. If it is false, go to Section 8.4 with `pr_url: null`;
-    the pushed branch is the deliverable.
-4.  If `pr.enabled` is true:
-    -   **On T3 Code (native PR tools preferred):** When no media needs
-        `gh --attach`, prefer T3 Code's native PR tools over forge CLIs:
-        -   Inspect any existing PR with `pull_request_read`.
-            -   `OPEN`: update the body via `pull_request_update` using the
-                contents of `conductor/tracks/<track-id>/pr.md`, and ensure the
-                PR is linked via `link_pull_request`.
-            -   `MERGED`: record its URL in `pr_url` and continue to Section
-                8.4.
-            -   `CLOSED`: stop and ask whether to reopen it or open a new PR.
-        -   **Create:** call `pull_request_create` with `title`
-            (`<type>(<scope>): <track title>`), `body` (contents of `pr.md`),
-            and `base` (`pr.base or base_branch`). It pushes the branch, opens
-            the PR, and links it to the thread automatically.
-        -   When visual media was captured in Section 8.2 and needs GitHub
-            upload (`--attach`), use the `gh` CLI path below and immediately
-            call `link_pull_request` with the full PR URL so T3 Code tracks it.
-    -   **On OpenCode (or CLI fallback):** Use `pr.tool` from the Workflow
-        Config. Default: `gh`. Build the title `<type>(<scope>): <track title>`
-        and use `pr.base or base_branch` as the base.
-    -   **Media (GitHub only):** when Section 8.2 captured media, the upload
-        needs `gh` 2.99.0 or later. Check `gh --version`.
-        -   Too old → tell the user to update GitHub CLI (`gh upgrade`, or
-            install from https://cli.github.com) and ask whether to create the
-            PR now without the media or to wait for the update. Never look for
-            another upload path.
-        -   `pr.tool` is not `gh` → skip the media and say so. Media upload is
-            GitHub-only.
-    -   **Existing PR:** inspect it with `gh pr view <branch>` (or
-        `gh pr list --head <branch>`).
-        -   `OPEN`: update the body with
-            `gh pr edit <url> --body-file conductor/tracks/<track-id>/pr.md`,
-            adding `--attach <media path>` when media was captured.
-        -   `MERGED`: record its URL in `pr_url` and continue to Section 8.4.
-        -   `CLOSED`: stop and ask whether to reopen it or open a new PR. Do not
-            make the completion commit while the PR is closed and unmerged.
-    -   **Create:**
-        ```bash
-        gh pr create \
-          --base <pr.base or base_branch> \
-          --head <branch> \
-          --title "<type>(<scope>): <title>" \
-          --body-file conductor/tracks/<track-id>/pr.md \
-          --attach .conductor/media/<track-id>/<file>
-        ```
-        Include `--attach` only when media was captured. Run the command from
-        the repository root: `--body-file` paths resolve against the body
-        file's directory and then the working directory, and the reference in
-        the body must match the `--attach` path.
-    -   **`glab`:** use the equivalent `glab mr create` and `glab mr view`/
-        `glab mr update` commands with the same source branch, target branch,
-        title, and body. Apply the same `OPEN`/`MERGED`/`CLOSED` handling.
-        Media is not uploaded for `glab`.
-    -   **Other tool:** do not invent commands. Treat PR creation as
-        unavailable and continue to Section 8.4 with `pr_url: null`.
-5.  Refresh the PR body file **only when media was attached via `gh`** (skip
-    when native `pull_request_create` was used without media): run
-    `gh pr view <url> --json body` and write the `body` value to
-    `conductor/tracks/<track-id>/pr.md` with the file write tool, not a shell
-    redirect — `gh` rewrote the local path into the hosted URL, so the archived
-    body keeps working links.
-6.  If `gh` exits non-zero but prints a PR URL, the PR exists with the
-    attachments that succeeded. Report that, keep the PR URL, and continue.
-7.  If the configured tool is missing, unauthenticated, or fails, treat PR
-    creation as unavailable and continue to Section 8.4 with `pr_url: null`.
-    Give the user the host's compare URL:
-    -   GitHub:
-        `https://github.com/<owner>/<repo>/compare/<base>...<branch>?expand=1`
-    -   GitLab: the equivalent merge-request URL for the repository.
-8.  Do not poll for merge here. Section 8.5 watches only when `pr.watch_ci` is
-    true. Never merge the PR without an explicit confirmation asked via the question tool.
-9.  Emit a transcript-visible line:
-    `CONDUCTOR_PROGRESS gate=pr-open url=<pr_url|null>`.
-
-### 8.4 Complete and Archive
-
-One commit finishes the track. It is the last commit on the branch; no commit is
-made after it, before or after the merge.
-
-1.  Stage any untracked files created inside `conductor/tracks/<track-id>/`
-    (such as `pr.md`) first (`git add conductor/tracks/<track-id>`), then run
-    `git mv conductor/tracks/<track-id> conductor/archive/<track-id>`. Confirm
-    `conductor/tracks/<track-id>` no longer exists on disk.
-2.  Update `conductor/tracks.md`: change `[~]` to `[x]` and rewrite the line's
-    link to `./archive/<track-id>/index.md`. Keep the line; registry lines are a
-    permanent ledger and are never removed.
-3.  Update `conductor/archive/<track-id>/metadata.json`:
-    -   `status: "complete"`
-    -   `archived_at` and `archive_path: "conductor/archive/<track-id>"`
-    -   `updated_at`
-    -   `pr_url`: the PR URL from Section 8.3, or `null` when there is no PR.
-        PR state is not stored; verify it live via `pr_url`. Never amend this
-        file after the merge: there is no post-merge commit.
-4.  Retire this track's roadmap row. Follow `conductor-roadmap` §3.7 `retire`:
-    delete the row in `Now`, `Next`, or `Later` whose `track` cell is
-    `<track-id>`. If the file is absent, no row matches, or the match is
-    ambiguous, leave it untouched and say so. Never touch other rows or add a
-    "Done" section — the roadmap is forward-looking. The registry, archive
-    metadata, and PR keep the shipped history.
-5.  Stage the archive directory, `conductor/tracks.md`, and
-    `conductor/roadmap.md` when step 4 changed it. Commit:
-    `chore(conductor): Complete and archive track '<track-id>'`.
-    If the PR merge later conflicts on `conductor/roadmap.md`, keep the base's
-    other rows and this track's row removed.
-6.  Push when a remote exists. This commit must touch only `conductor/**`;
-    cleanup relies on that when it compares the branch tip with the PR head.
-7.  Emit a transcript-visible line:
-    `CONDUCTOR_PROGRESS gate=completion status=archived registry=[x] metadata=conductor/archive/<track-id>/metadata.json`.
-8.  Do not poll for merge. Section 8.5 watches only when `pr.watch_ci` is true.
-    Never merge the PR without an explicit confirmation asked via the question tool.
-
-### 8.5 Watch CI and Offer a Merge
-
-When no PR exists (`pr_url` is `null`), skip this section.
-
-**Phase A — Watch CI (`pr.watch_ci: true` only):**
-
-If `pr.watch_ci` is `false`, skip directly to **Phase B — Merge Gate** (in Goal
-Mode or when invoked via `implement watch`), or stop with the open PR URL in a
-plain non-goal run.
-
-1.  **Snapshot the PR & verify head parity:**
-    -   Capture `local_head = git rev-parse HEAD` (the pushed completion commit
-        from Section 8.4).
-    -   **On T3 Code:** call `pull_request_read(include: ["checks"])` to inspect
-        state, draft status, mergeability, reviews, `headSha`, and checks.
-    -   **On OpenCode / CLI:**
-        `gh pr view <url> --json state,isDraft,mergeable,reviewDecision,headRefOid,statusCheckRollup`.
-2.  **Handle post-push check registration:** Because Section 8.4 just pushed the
-    completion commit, GitHub may take a few seconds to index `local_head` or
-    register workflow runs for it.
-    -   On T3 Code, if `headSha != local_head` or checks are still pending /
-        registering and `pr.watch_ci` is `true`, proceed to step 3
-        (`watch_pull_request`) rather than treating an initial empty checks list
-        as "no checks configured".
-    -   Only report "no checks configured" when `headSha == local_head` and the
-        repository has no status checks for the PR; then continue to Phase B if
-        in Goal Mode, or stop otherwise.
-3.  **Watch checks:**
-    -   **On T3 Code (event-driven — never poll or sleep):** call
-        `watch_pull_request(url: <url>, until: "checks")` and end your turn to
-        wait for T3 Code's wakeup. Delegated children never watch. If an outer
-        goal judge wakes the turn early without a PR event, do not call
-        `watch_pull_request` again — wait for the wakeup. When woken by T3 Code,
-        re-read readiness with `pull_request_read(include: ["checks"])`; on
-        failure, pull failing check tails with `ci_logs`. Always call
-        `unwatch_pull_request` before handing back to the user.
-    -   **On OpenCode / CLI:** Watch with a cap:
-        ```bash
-        gh pr checks <url> --watch --interval 20
-        ```
-        Call it once, with the harness timeout set to `pr.watch_timeout_minutes`
-        (default 15). `gh` has no timeout flag of its own.
-4.  If the call times out or checks are still pending, report the pending checks
-    and stop. Say plainly that watching stopped; do not imply CI failed and do
-    not promise background monitoring.
-5.  If any check failed, report the failing check names (and failing log tail
-    from `ci_logs` on T3 Code) and stop. Do not offer a merge. The completion
-    commit already exists, so do not add fix commits to the archived track. A
-    post-completion CI failure is handled outside this flow: fix it on a new
-    track or update the PR manually, then re-run `implement watch`.
-
-**Phase B — Merge Readiness Gate (runs after checks pass, or in Goal Mode when
-`pr.watch_ci: false` or no checks are configured):**
-
-6.  Re-read live PR state (`pull_request_read` on T3 Code, or `gh pr view` on
-    OpenCode / CLI) and require all of:
-    -   `headSha` (or `headRefOid`) equals `git rev-parse HEAD` (confirming the
-        archived completion commit is on the PR head)
-    -   mergeable (`MERGEABLE`)
-    -   not a draft (`isDraft: false`)
-    -   review decision is neither `"REVIEW_REQUIRED"` nor
-        `"CHANGES_REQUESTED"`
-
-    If a condition fails, report which one, emit
-    `CONDUCTOR_STOP reason=awaiting-merge pr=<url> archived=conductor/archive/<track-id>`
-    in Goal Mode, and stop. Never bypass required review, branch protection, or
-    a draft state.
-7.  Ask one single-choice question: **Merge now** (Recommended), **Leave open**,
-    **Stop**. Use the host's native question tool (`question` on OpenCode,
-    `ask_question` on T3 Code / Antigravity); otherwise numbered text options,
-    one question at a time. State the order in the question so the sequence is
-    explicit: the track is already archived in the completion commit and pushed;
-    merging the PR is the second and final step, after which the branch is
-    deleted locally and on the remote.
-    After asking, emit `CONDUCTOR_STOP reason=awaiting-merge pr=<url> archived=conductor/archive/<track-id>` and stop the goal. This stops the autonomous run only; the user's answer is a direct instruction that you then execute below — it is not a continuation of the goal.
-8.  On **Merge now**, merge with the configured method and without deleting
-    branches:
-    -   **On T3 Code:** call `pull_request_merge` with `expectedHeadSha` (the
-        verified `headSha == git rev-parse HEAD` from step 6) and
-        `method: <pr.merge_method>` (`merge`, `squash`, or `rebase`; default
-        `merge`). Never pass `auto: true`.
-    -   **On OpenCode / CLI:**
-        ```bash
-        gh pr merge <url> --merge
-        ```
-        Use `--squash` or `--rebase` when `pr.merge_method` says so; default
-        `merge`. Never pass `--admin`, `--auto`, or `--delete-branch`. Branch
-        deletion stays in Section 9.3.
-9.  For `glab`, use `glab mr view` and `glab mr merge` with the same checks and
-    the same confirmation.
-10. If the host rejects the merge (protection rules, conflicts, stale head),
-    report its message verbatim and stop. Do not retry with elevated flags.
-11. On success, report the merge commit, then clean up the branch locally and on
-    the remote without asking again: the merge you just performed is the proof.
-    -   Refresh live PR state (`pull_request_read` on T3 Code, or
-        `gh pr view <url> --json state,mergeCommit` on CLI) and require
-        `state: "MERGED"` before deleting anything.
-    -   Fetch the updated base (`git fetch origin`) so remote-tracking refs
-        contain the merge commit.
-    -   If the current branch is the merged branch, check out the base branch
-        and fast-forward it cleanly (`git merge --ff-only origin/<base_branch>`)
-        when possible. When the base is checked out in another worktree, detach
-        this worktree's HEAD (`git checkout --detach`) and continue.
-    -   `git branch -d <branch>`. If `-d` refuses because local `<base_branch>`
-        could not be fast-forwarded or the merge method was `squash`/`rebase`,
-        and live PR state confirmed `state: "MERGED"`, use
-        `git branch -D <branch>`.
-    -   If deletion fails because the branch is checked out in another
-        worktree, detach that worktree when it is not the main worktree and
-        retry; if it is the main worktree, report it and leave the branch.
-    -   `git push origin --delete <branch>` when
-        `git ls-remote --heads origin <branch>` still shows the branch.
-    -   Then run Section 9.3 for any other merged branches and for the
-        background-process step. Do not re-confirm this branch; it is gone.
+Read `references/pr-and-watch.md` (relative to this `SKILL.md`) and execute
+Sections 8.2 through 8.5 in full. Do not load it until all phases, integrated
+verification, review, and post-review doc sync are complete.
 
 ---
 
@@ -951,177 +690,28 @@ Report:
 
 ### 9.2 `implement recover`
 
-Recover an interrupted phase without rewriting history. Recovery never discards
-uncommitted work without explicit confirmation.
-
-1.  Select the current `[~]` track or the explicitly named track.
-2.  Read `metadata.json`, the plan, and `.conductor/runs/<track-id>.json` when it
-    exists. If the run file is missing, rebuild the diagnosis from the plan and
-    Git.
-3.  Inspect:
-    -   Current branch vs `metadata.branch`.
-    -   Phase status and `phase_base`.
-    -   `git status --porcelain`, ignoring `.conductor/`.
-    -   Commits in `<phase_base>..HEAD`.
-    -   Whether the phase has a `Checkpoint` and `Evidence`.
-    -   Whether the run file has a resumable `session_id`.
-4.  Classify the state:
-    -   Run status `reported` → the subagent finished, but primary verification
-        did not. Verification is pending.
-    -   Phase `in_progress` with run status `running` or `rework` → resumable.
-    -   Phase `in_progress` without a run file → rebuild the brief and resume.
-    -   Phase `verified` but metadata or evidence disagrees → reconcile.
-    -   Run file points at a different phase or a completed track → stale.
-    -   Uncommitted code changes → stop and ask the user via the question tool to commit or stash.
-5.  Present the options that apply:
-    -   **Verify Reported Work (Recommended when reported):** run Section 4.7.
-    -   **Resume:** continue the phase.
-    -   **Restart Phase:** reset the phase to `pending` and run it again.
-    -   **Reconcile State:** fix the plan/metadata mismatch.
-    -   **Keep Work and Stop:** leave the tree untouched.
-    -   **Clean Stale Run State:** remove only the run file.
-6.  Execute:
-    -   **Verify Reported Work:** continue from Section 4.7 against the existing
-        commits and report. Do not relaunch the subagent.
-    -   **Resume:** on T3 Code with `delegate_task`, launch a fresh
-        `delegate_task` with the brief, failure/next-step context, and current
-        commits (never `t3_thread_send` on a delegate). On OpenCode (or a native
-        subagent that supports resuming), if `session_id` exists, resume that
-        session; otherwise launch a fresh subagent. Continue from Section 4.7.
-    -   **Restart:** set the phase `pending`, remove `Result`, `Checkpoint`, and
-        `Evidence`, keep the old evidence file (the new run overwrites it), remove
-        the run file, commit `conductor(plan): Restart phase '<name>'`, and start
-        from Section 4.4.
-    -   **Reconcile:** recompute `metadata.progress` from the plan. Restore a
-        missing `Checkpoint` only when the user identifies the phase commit; never
-        guess. Commit `conductor(plan): Reconcile state for phase '<name>'`.
-    -   **Keep:** stop and list the exact paths that need attention.
-    -   **Clean:** remove the run file only when no phase is `in_progress` and
-        the user confirms via the question tool that no subagent is active.
-7.  Never run `git reset --hard`, `git clean`, or `git checkout -- .`. Never
-    delete uncommitted work. If the branch is dirty, stop.
+Read `references/recover.md` (relative to this `SKILL.md`) and execute the
+recovery workflow.
 
 ### 9.3 `implement cleanup`
 
-Cleanup is track-independent. Do not select a track. It deletes merged branches;
-archival already happened at completion, so cleanup never moves or commits track
-files. It works from any worktree, including a detached HEAD.
-
-Resolve track metadata from `conductor/tracks/<track-id>/metadata.json` first,
-then `conductor/archive/<track-id>/metadata.json`.
-
-1.  **Preflight:** Require a clean tree. No particular branch is required.
-    -   `git status --porcelain`, ignoring `.conductor/`. If anything else is
-        dirty, stop and ask the user via the question tool to commit or stash it.
-    -   Fetch the base when a remote exists and `git.fetch` is true.
-    -   If the current branch is a track or revert branch, Step 5 handles it;
-        do not demand a base checkout.
-
-2.  **Refresh PR state:** For every `[x]` track with `pr_url` and every `[-]`
-    track with `revert_pr_url`, query the PR: on T3 Code, prefer
-    `pull_request_read`; on OpenCode or CLI fallback, use the configured
-    `pr.tool` (default `gh`). For `gh`:
-
-    ```bash
-    gh pr view <url> --json state,mergeCommit,headRefOid,mergedAt,url
-    ```
-
-    For `glab`, use the equivalent merge-request view command. Keep the result
-    in memory. Do not write metadata unless the user confirms cleanup via the question tool. If the
-    configured tool is missing or unauthenticated, mark the state unknown and
-    use local proof only.
-
-3.  **Prove the merge before deleting anything:**
-    -   **PR merged:** `state: "MERGED"`. Compare `headRefOid` with the local
-        branch tip.
-    -   **Local merge or fast-forward:** the branch has no PR, but
-        `git merge-base --is-ancestor <branch> <base>` succeeds.
-    -   **Squash or rebase with no PR proof:** do not guess. Show
-        `git log <base> --grep "<track-id>"` and ask the user to confirm via the question tool. Never
-        delete a branch on a guess.
-
-    If the branch tip differs from the PR head, the branch advanced after the PR.
-    Accept the difference only when every extra commit touches `conductor/**`
-    (`git diff --name-only <headRefOid>..<branch>`); the expected case is the
-    completion commit from Section 8.4, which archives the track after the PR
-    was opened. Any changed file outside `conductor/**` means real drift: warn
-    and leave the branch alone.
-
-4.  **Present the candidates:** one table with track ID, branch, PR, merge proof,
-    archive location, and whether a remote branch exists. Candidate branches are
-    `metadata.branch` for `[x]` tracks and `revert/<track-id>` for `[-]` tracks.
-    Show other prefix branches separately; never delete them without an explicit
-    per-branch confirmation. Ask for confirmation separately for:
-    -   Deleting local branches.
-    -   Deleting remote branches, when the remote branch still exists.
-
-    Allow **All**, **Select**, and **Skip** for each.
-
-    Branches already deleted by Section 8.5 after an approved merge are not
-    candidates and are not asked about again.
-
-    On hosts with a native question tool (OpenCode, T3 Code, Antigravity),
-    present these confirmations with it: one grouped call containing one
-    single-choice question per category (**All**, **Select**, **Skip**), and
-    when the user chooses **Select**, a follow-up multi-select question listing
-    that category's candidates. Use a plain Yes/No question for the unproven
-    squash-or-rebase confirmation in step 3. On other hosts, fall back to the
-    Interaction Protocol: numbered options in text, one question at a time.
-
-5.  **Delete local branches:**
-    -   `git branch -d <branch>` when the branch is an ancestor of the base or
-        its upstream is gone and the PR proved the merge.
-    -   `git branch -D <branch>` only with PR-merged proof and explicit
-        confirmation.
-    -   If the current branch is the candidate, check out the base branch when
-        possible. If the base is already checked out in another worktree, detach
-        the current worktree's HEAD (`git checkout --detach`) after the deletion
-        confirmation.
-    -   If deletion fails because the branch is checked out in another
-        worktree, locate it with `git worktree list` (and `t3_worktree_list` on
-        T3 Code). If it is not the main worktree, detach its HEAD with
-        `git -C <path> checkout --detach` and retry the deletion. Never use
-        `--force` there and never delete the worktree directory. If it is the
-        main worktree, stop and ask the user via the question tool to switch it
-        to another branch first.
-    -   Never delete an unmerged branch, a branch whose non-`conductor/**`
-        commits are newer than the PR head, or a branch belonging to a dirty
-        worktree.
-
-6.  **Delete remote branches:** Check `git ls-remote --heads origin <branch>`.
-    If it still exists and the user confirmed, run
-    `git push origin --delete <branch>`. Do not delete a remote branch whose PR
-    is not merged.
-
-7.  **Stop background processes:** End every background process started from the
-    project working directory during this track's work — dev servers, file
-    watchers, and watch-mode test runners — so nothing keeps running from a
-    deleted branch's checkout. On OpenCode, terminate the session's background
-    shells whose working directory is the project root. On T3 Code, stop
-    project background tasks via `manage_task` and optionally ask whether to
-    settle the thread via `t3_thread_organize(action: "settle")` (which also
-    triggers `stopOnSettle` project scripts). If a background process cannot be
-    attributed to this project, report it and leave it running.
-
-8.  **No purge:** Never permanently delete an archived track. There is no
-    automatic retention or purge step. A user who wants deletion must do it
-    manually with a separate explicit confirmation.
-
-9.  Report stopped background processes, deleted branches, skipped candidates,
-    and any branch whose merge could not be proven.
+Read `references/cleanup.md` (relative to this `SKILL.md`) and execute the
+cleanup workflow.
 
 ### 9.4 `implement watch [<track-id>]`
 
-Wait for PR checks and offer a merge without redoing completion.
+Wait for PR checks and offer a merge without redoing completion:
 
 1.  Resolve the track: the named track, otherwise the `[x]` track on the current
     branch, otherwise ask. Read metadata from `conductor/tracks/<track-id>/`
     first, then `conductor/archive/<track-id>/`.
-2.  Require `pr_url`. Query the live PR state with the configured `pr.tool`.
-    If the PR is already merged, report it and offer cleanup instead. If
-    `pr_url` is missing, report that no PR was recorded and stop.
-3.  Run Section 8.5. Ignore `pr.watch_ci` here: an explicit `watch` request is
-    the opt-in.
+2.  Require `pr_url`. Query live PR state (`pull_request_read` on T3 Code, or
+    the configured `pr.tool` on CLI). If the PR is already merged, report it and
+    offer cleanup instead. If `pr_url` is missing, report that no PR was
+    recorded and stop.
+3.  Read `references/pr-and-watch.md` (relative to this `SKILL.md`) and execute
+    Section 8.5. Ignore `pr.watch_ci` here: an explicit `watch` request is the
+    opt-in.
 
 ---
 

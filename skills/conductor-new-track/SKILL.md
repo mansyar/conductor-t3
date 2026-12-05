@@ -133,6 +133,12 @@ and tell the user the roadmap row will be refined after promotion.
         before the fix and pass after it.
     -   **Chore / Refactor:** lighter requirements, but still include scope,
         acceptance criteria, and verification.
+    -   **Lightweight Fast-Track (small `bug` or `chore`):** When the user's
+        description is already self-contained and clearly fits 1 phase with ≤ 3
+        tasks, offer a **Fast-Track** option that drafts both `spec.md` (with
+        stable `FR`/`AC` IDs) and `plan.md` (with `P1.T1` IDs and `Touches`)
+        together in a single combined review & approval step before proceeding
+        to Section 2.4.
 
 5.  **Coverage Loop Mechanics:**
     -   A round is 2-4 related questions. In text chat, ask them sequentially,

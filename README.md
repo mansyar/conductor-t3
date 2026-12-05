@@ -110,25 +110,27 @@ branch-and-evidence workflow:
 ### 1. T3 Code (Recommended)
 
 Install the skills into the portable `.agents/skills/` directory shared across
-T3 Code providers (Antigravity, Claude, Codex, OpenCode, etc.).
+T3 Code providers (Claude, Codex, OpenCode, Antigravity, etc.):
 
-Global install on Windows PowerShell:
+-   **Project-local (works for every T3 Code provider, including Antigravity):**
+    copy or symlink `skills/conductor-*` into `.agents/skills/` in the project
+    root (and optionally copy `rules/conductor_t3code.md` into `.agents/rules/`).
+-   **Global (Windows PowerShell):**
+    ```powershell
+    # Portable global skills directory (Codex / OpenCode / shared tools)
+    New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null
+    Copy-Item -Recurse -Force skills\conductor-* "$HOME\.agents\skills\"
 
-```powershell
-New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null
-Copy-Item -Recurse -Force skills\conductor-* "$HOME\.agents\skills\"
-```
-
-Global install on macOS / Linux:
-
-```bash
-mkdir -p ~/.agents/skills
-cp -R skills/conductor-* ~/.agents/skills/
-```
-
-For a project-local install, copy or symlink `skills/conductor-*` into
-`.agents/skills/` in the project root (and optionally copy
-`rules/conductor_t3code.md` into `.agents/rules/`).
+    # Antigravity global plugin junction (so Antigravity threads in T3 Code discover Conductor globally)
+    New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null
+    New-Item -ItemType Junction -Path "$HOME\.gemini\config\plugins\conductor" -Target (Get-Location)
+    ```
+-   **Global (macOS / Linux):**
+    ```bash
+    mkdir -p ~/.agents/skills ~/.gemini/config/plugins
+    cp -R skills/conductor-* ~/.agents/skills/
+    ln -sfn "$(pwd)" ~/.gemini/config/plugins/conductor
+    ```
 
 ### 2. Antigravity
 
@@ -705,11 +707,17 @@ Projects can move freely between T3 Code and OpenCode without migration.
 
 ## Repository Structure
 
--   `skills/` — one `SKILL.md` per command, plus templates and setup assets.
--   `skills/conductor-setup/assets/agents/` — OpenCode subagent profiles.
+-   `skills/` — one `SKILL.md` per command, plus on-demand `references/` sub-docs
+    (progressive disclosure for cold paths like `recover`, `cleanup`,
+    `pr-and-watch`, `upgrade-v1`, `refresh`), templates, and deterministic Python
+    scripts (`resume.py`, `status.py`).
+-   `skills/conductor-setup/assets/agents/` — standalone OpenCode subagent profiles.
 -   `skills/conductor-*/assets/` — spec, plan, metadata, review, verification,
     and PR templates.
--   `rules/` — host-specific interaction rules.
+-   `rules/` — host-specific interaction and T3 Code adapter rules
+    (`conductor_t3code.md`, `conductor_antigravity.md`).
+-   `tests/` — unit tests for `resume.py` and `status.py`.
+-   `gui/` — optional OpenCode Desktop GUI plugin (preserved unchanged).
 -   `plugin.json` — plugin manifest.
 
 --------------------------------------------------------------------------------

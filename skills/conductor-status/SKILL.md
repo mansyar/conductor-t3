@@ -76,6 +76,27 @@ it reports problems and exact repair commands for the user to approve.
 
 ## 3. Data Sources and Performance
 
+### 3.0 Automated Read-Only Snapshot (`scripts/status.py`)
+
+Before reading files or running ad-hoc git commands manually, run the read-only
+inspector script that lives next to this skill (`scripts/status.py`, resolved
+relative to this `SKILL.md`, not the project root) with `python3` (or `python`):
+
+-   Default: `python3 <skill_dir>/scripts/status.py`
+-   Single track: `--track <track-id-or-title>`
+-   All local track branches: `--all`
+-   Recompute every plan: `--verify`
+-   Doctor checklist: `--doctor`
+-   Roadmap join & drift: `--roadmap`
+
+Combine flags as requested. Read the JSON output from `stdout` as the
+deterministic source of truth for progress counts, state derivation, drift
+warnings, roadmap join, and doctor checks. **Do NOT mention the script name or
+path to the user.** Only perform additional tool calls for live PR queries
+(`--pr` / active track PR), T3 Code thread/worktree enrichment (`t3_worktree_list`,
+`t3_thread_list`), or `--ui` rendering. If Python is unavailable, follow the
+manual rules in Sections 3.1–7 below.
+
 ### 3.1 Default Report
 
 1.  Parse `conductor/tracks.md` for `[ ]`, `[~]`, `[x]`, and `[-]` entries. If

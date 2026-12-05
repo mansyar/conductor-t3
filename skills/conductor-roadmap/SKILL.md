@@ -153,7 +153,10 @@ track id.
     `priority: medium`, `track: —`.
 2.  Append and sort the row; commit
     `chore(conductor): capture follow-up RM-<n> from <origin>`.
-3.  Return the new `RM-<n>` id to the caller so it can report it.
+3.  Return the new `RM-<n>` id to the caller so it can report it. Note that if
+    the caller's track branch is later abandoned before merging, copy any
+    still-wanted follow-ups onto the base branch before deleting the track
+    branch so they are not lost.
 
 ### 3.6 Show
 
@@ -205,6 +208,10 @@ Report warnings; never auto-fix, because the roadmap records intent.
 -   `priority` or `depends_on` in the roadmap row differing from the track's
         `metadata.json` (prefer the roadmap's intent and report the mismatch).
 -   A track in `tracks.md` that has no roadmap entry (informational).
+-   Duplicate `RM-<n>` ids caused by parallel branches advancing
+    `<!-- next-rm-id: <n> -->` concurrently: keep both rows on merge, renumber
+    the incoming duplicate row to the next monotonic id, and update
+    `next-rm-id`.
 
 ## 5. Commit Scope
 
