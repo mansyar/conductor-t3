@@ -52,10 +52,12 @@ artifacts 100% backward-compatible:
 -   **Opt-in inline dashboards (`--ui`):** `conductor-status --ui` and
     `conductor-roadmap --ui` render T3-themed HTML dashboards via
     `html_preview` → `html_render` (standard Markdown stays the default).
--   **Worktree, thread & secret integration:** inspects `t3_worktree_list` /
-    `t3_thread_list`, offers `t3_thread_organize("settle")` during cleanup,
-    optionally syncs project scripts via `t3_project_update`, and requests
-    credentials safely via `request_secret`.
+-   **Worktree, thread & secret integration:** inspects `t3_worktree_status` /
+    `t3_worktree_list` / `t3_thread_list`, offers **Start in a new thread / new
+    worktree thread** at `conductor-new-track` handoff via `t3_thread_launch`,
+    offers `t3_thread_organize("settle")` during cleanup, optionally syncs
+    project scripts via `t3_project_update`, and requests credentials safely
+    via `request_secret`.
 
 --------------------------------------------------------------------------------
 
@@ -440,8 +442,11 @@ The primary agent:
    The archive move is the PR's last commit, so the merged PR carries it.
    Nothing commits after the merge.
 
-At the end of `conductor-new-track`, the agent offers a ready-to-send autonomous
-prompt for this whole flow:
+At the end of `conductor-new-track`, you can start `conductor-implement` right
+away in the same thread, or on T3 Code choose **Start in a new thread** (same
+worktree, or a new worktree thread that frees `<base_branch>` on project root
+via `t3_thread_launch`) for a pristine execution context; the agent also offers
+a ready-to-send autonomous prompt for this whole flow:
 
 -   **On Antigravity / T3 Code:** run the prompt **without** Antigravity's
     `/goal` prefix and let Conductor activate `.conductor/goal.json`. The

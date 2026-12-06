@@ -263,16 +263,24 @@ nothing behind.
         -   Reuse it only when its metadata matches this track and the user
           confirms via the question tool.
         -   Otherwise create a numeric suffix on the track ID and branch.
-    -   Create and check out the branch in the current worktree from the resolved
-        base ref: `git checkout -b <branch> <resolved-ref>` (for example
-        `origin/main`). Do not cut from a stale local base when a remote ref was
-        resolved. If stacking, use the current branch instead.
-    -   **T3 Code worktree awareness:** On T3 Code, inspect `t3_worktree_list`
-        first if the current thread was opened in a dedicated T3 worktree. Keep
-        the track inside the thread's bound checkout; never create a competing
-        worktree in the shell. Only use `t3_thread_launch` with
-        `workspaceStrategy: { type: "worktree", ... }` if the user explicitly
-        asks to start the track in a new top-level thread.
+    -   **T3 Code worktree awareness:** On T3 Code, inspect `t3_worktree_status`
+        (falling back to `t3_worktree_list`) before creating `<branch>`:
+        -   If the current thread is attached to a dedicated T3 worktree whose
+            current branch is a fresh auto-generated branch at `<resolved-ref>`
+            (`git rev-list --count <resolved-ref>..HEAD` is `0`, it differs from
+            `<base_branch>`, and it is not an existing Conductor track branch),
+            rename it in place (`git branch -m <branch>`) instead of running
+            `git checkout -b` and stranding T3's empty branch.
+        -   Otherwise, run `git checkout -b <branch> <resolved-ref>` in the
+            thread's bound checkout. Never create a competing worktree in the
+            shell, and only use `t3_thread_launch` when the user explicitly
+            selects a new-thread handoff option in Section 9 (or explicitly
+            requests a new thread).
+    -   Outside T3 Code, create and check out the branch in the current
+        worktree from the resolved base ref:
+        `git checkout -b <branch> <resolved-ref>` (for example `origin/main`).
+        Do not cut from a stale local base when a remote ref was resolved. If
+        stacking, use the current branch instead.
     -   If the repository has no commits (`base_sha` is `null`), create an
         orphan branch instead: `git checkout --orphan <branch>`.
     -   Verify `git branch --show-current` returns the new branch.
@@ -337,8 +345,13 @@ nothing behind.
     -   Verify the commit and the current branch. Do not stage unrelated files.
 
 9.  **Completion & Next Steps:**
+    -   **Pre-handoff ordering (`conductor-roadmap promote`):** If this track was
+        created via `conductor-roadmap promote`, complete the roadmap-link
+        commit (`chore(conductor): link roadmap item RM-<n> to track <track-id>`)
+        on `<branch>` **before** offering the implementation handoff below so
+        any newly launched thread inherits that commit.
     -   Inform the user that the track is created on `<branch>`, based on
-      `<base_branch>`, and that the registry is updated.
+        `<base_branch>`, and that the registry is updated.
     -   Present the autonomous implementation prompt from the template below in
         a fenced code block, substituting the real track id:
         -   **On Antigravity / T3 Code:** omit the `/goal` prefix and include
@@ -359,16 +372,68 @@ nothing behind.
         or note that you can append `Use <provider>:<model> for phases and
         <provider>:<model> for review` inside the prompt so the autonomous run
         does not stop on turn 1 or before review.
+    -   **Inspect worktree context on T3 Code:** Before presenting the handoff
+        question on T3 Code, call `t3_worktree_status` (if not already fetched in
+        Section 4) so the options match whether this thread is attached to a
+        worktree (`worktreePath` present) or on project root.
     -   Ask the user via the question tool with **single-choice** options:
-        -   **On Antigravity / T3 Code:** **(Recommended) Start now** (starts
-            immediately in this thread with `.conductor/goal.json` activated),
-            **Copy prompt for a fresh thread**, **Not now**.
-        -   **On OpenCode 2.2.1+:** **(Recommended) Use the goal prompt**,
-            **Start now without a goal**, **Not now**.
-    -   On **Start now** / **Start now without a goal**, use the
-        `conductor-implement` skill to begin work directly (activating
-        `.conductor/goal.json` on Antigravity / T3 Code). Present the transition
-        as a natural progression without mentioning the skill name.
+        -   **On T3 Code — already attached to a worktree:**
+            1. `(Recommended) Start now (this thread)` — begins
+               `conductor-implement` here with `.conductor/goal.json` active.
+            2. `Start in a new thread (fresh context, same worktree)` —
+               launches a clean top-level thread bound to this worktree.
+            3. `Not now`
+        -   **On T3 Code — on project root (not attached to a worktree):**
+            1. `(Recommended) Start now (this thread)` — begins
+               `conductor-implement` here with `.conductor/goal.json` active.
+            2. `Start in a new worktree thread (fresh context, frees <base_branch>)`
+               — switches project root back to `<base_branch>` and launches a
+               clean top-level worktree thread for `<track-id>`.
+            3. `Start in a new thread on project root (fresh context)` —
+               launches a clean top-level thread on project root (`<branch>`
+               stays checked out).
+            4. `Not now`
+        -   **On OpenCode 2.2.1+ / non-T3 hosts:**
+            1. `(Recommended) Use the goal prompt`
+            2. `Start now without a goal`
+            3. `Not now`
+    -   **Execute the chosen handoff:**
+        -   On **Start now (this thread)** / **Start now without a goal**, use
+            the `conductor-implement` skill to begin work directly (activating
+            `.conductor/goal.json` on Antigravity / T3 Code). Present the
+            transition as a natural progression without mentioning the skill name.
+        -   On any **Start in a new ... thread** option (T3 Code):
+            1. Discover `t3_thread_launch` via `tool_search` if deferred and
+               invoke it via `tool_call`.
+            2. Build `message` from the **Autonomous prompt template** below
+               (substituting `<track-id>`, omitting `/goal`, and appending any
+               pre-resolved `Use <provider>:<model> for phases and
+               <provider>:<model> for review` override when `agents` was `"ask"`).
+            3. Set `title: "Implement <track-id>: <Track Title>"` and choose
+               `workspaceStrategy`:
+               - **Same worktree:**
+                 `{ "type": "existing_worktree", "worktreePath": "<worktreePath>" }`.
+               - **New worktree thread (from project root):** first verify
+                 `git status --porcelain` (ignoring `.conductor/`) is clean,
+                 then switch project root back to `<base_branch>`
+                 (`git checkout <base_branch>`, or `git checkout --detach
+                 <base_sha>` if `<base_branch>` does not exist locally) so Git
+                 allows the new worktree to check out `<branch>`. Then call
+                 `t3_thread_launch` with `{ "type": "worktree", "baseRef":
+                 "<branch>", "startFromOrigin": false }` — **omit `branch`** so
+                 T3 Code never fails with "branch already exists";
+                 `conductor-implement` §3.2 checks out `<branch>` automatically
+                 inside the new worktree.
+               - **Project root:** `{ "type": "root" }`.
+            4. Do **not** write `.conductor/goal.json` or start implementing in
+               the current planning thread.
+            5. In your reply, present the newly launched thread's **verbatim
+               `link`** returned by `t3_thread_launch` (never a plain title or
+               bare id), confirm the checkout state (e.g., project root back on
+               `<base_branch>`), and stop.
+            6. If `t3_thread_launch` is unavailable or fails, report the error
+               and present the fenced autonomous prompt as a fallback (leaving
+               `<branch>` intact).
 
     **Autonomous prompt template** (present as a fenced `text` block,
     substituting `<track-id>`; prefix with `/goal ` on OpenCode 2.2.1+ only,

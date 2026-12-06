@@ -52,7 +52,11 @@ Prefer T3 Code's native PR and CI tools (discoverable via `tool_search` and call
 
 ## 6. Worktrees and Thread Hygiene
 
--   Inspect active worktrees with `t3_worktree_list` before switching or creating track branches so Conductor respects T3 Code's bound worktree checkout.
+-   Inspect `t3_worktree_status` (falling back to `t3_worktree_list`) before switching or creating track branches so Conductor respects T3 Code's bound worktree checkout. In a fresh 0-commit T3 worktree branch cut from the resolved base, rename it in place with `git branch -m <branch>` instead of stranding T3's initial empty branch.
 -   Enrich `conductor-status --all` with `t3_worktree_list` and `t3_thread_list` (mentioning threads by verbatim `link`).
 -   During `conductor-implement cleanup`, stop project background tasks (`manage_task`) and offer `t3_thread_organize(action: "settle")` to cleanly trigger `stopOnSettle` project scripts.
--   Use `t3_thread_launch(workspaceStrategy: { type: "worktree", ... })` **only** when the user explicitly asks to launch a track in a new top-level thread.
+-   Use `t3_thread_launch` **only** when the user explicitly selects a new-thread handoff option in `conductor-new-track` §9 or explicitly asks to launch a track in a new top-level thread:
+    -   Same worktree: `{ "type": "existing_worktree", "worktreePath": "<worktreePath>" }`.
+    -   New worktree from project root: switch project root back to `<base_branch>` (or detach at `<base_sha>`) first so Git frees `<branch>`, then pass `{ "type": "worktree", "baseRef": "<branch>", "startFromOrigin": false }` (omit `branch` to avoid branch-exists errors; `conductor-implement` §3.2 checks out `<branch>` in the new worktree).
+    -   Project root: `{ "type": "root" }`.
+    -   Always mention the launched thread by its verbatim `link` in your reply.

@@ -120,7 +120,9 @@ resulting row before committing.
     is already decided so it does not re-interview those fields; it still runs
     the full spec/plan interview.
 4.  `conductor-new-track` creates the branch, spec, plan, metadata, and registry
-    entry, and leaves you on the new track branch.
+    entry, and leaves you on the new track branch. Complete steps 5–6 **before**
+    offering `conductor-new-track` §9's implementation handoff so any newly
+    launched top-level thread inherits the roadmap-link commit on `<branch>`.
 5.  Write the resulting track id into the row's `track` column. This is a
     metadata-only commit on the current branch and rides into the base branch
     when the track's PR merges. The link is temporary: `conductor-implement`
@@ -128,7 +130,8 @@ resulting row before committing.
     `conductor-revert` moves the row to `Dropped` with an
     `abandoned after <track-id>` reason instead.
 6.  Commit: `chore(conductor): link roadmap item RM-<n> to track <track-id>`.
-7.  Report the new track id to the user.
+7.  Proceed to `conductor-new-track` §9 (implementation handoff) and report the
+    new track id (and any launched thread link) to the user.
 
 ### 3.4 Drop
 
