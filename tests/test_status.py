@@ -241,6 +241,33 @@ class StatusInspectorTests(unittest.TestCase):
                 any("should have been retired" in w for w in data["roadmap"]["warnings"])
             )
 
+    def test_doctor_flags_stale_or_archived_active_goal_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            tid = "20261206-auth"
+            adir = root / "conductor" / "archive" / tid
+            adir.mkdir(parents=True)
+            (adir / "metadata.json").write_text(
+                json.dumps({"id": tid, "status": "complete"}),
+                encoding="utf-8",
+            )
+            (root / ".conductor").mkdir(parents=True, exist_ok=True)
+            (root / ".conductor" / "goal.json").write_text(
+                json.dumps({"track": tid, "active": True}),
+                encoding="utf-8",
+            )
+            _git(root, "add", "-A")
+            _git(root, "commit", "-m", "init")
+
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"}, doctor=True)
+            goal_checks = [
+                c for c in data["doctor"]["checks"] if ".conductor/goal.json" in c["message"]
+            ]
+            self.assertEqual(len(goal_checks), 1)
+            self.assertEqual(goal_checks[0]["status"], "warn")
+            self.assertIn("archived", goal_checks[0]["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

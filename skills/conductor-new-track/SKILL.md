@@ -360,11 +360,15 @@ nothing behind.
         <provider>:<model> for review` inside the prompt so the autonomous run
         does not stop on turn 1 or before review.
     -   Ask the user via the question tool with **single-choice** options:
-        **Use the autonomous prompt (Recommended)**, **Start now**, **Not now**.
-    -   On **Start now**, use the `conductor-implement` skill to begin work
-        directly (activating `.conductor/goal.json` on Antigravity / T3 Code).
-        Present the transition as a natural progression without mentioning the
-        skill name.
+        -   **On Antigravity / T3 Code:** **(Recommended) Start now** (starts
+            immediately in this thread with `.conductor/goal.json` activated),
+            **Copy prompt for a fresh thread**, **Not now**.
+        -   **On OpenCode 2.2.1+:** **(Recommended) Use the goal prompt**,
+            **Start now without a goal**, **Not now**.
+    -   On **Start now** / **Start now without a goal**, use the
+        `conductor-implement` skill to begin work directly (activating
+        `.conductor/goal.json` on Antigravity / T3 Code). Present the transition
+        as a natural progression without mentioning the skill name.
 
     **Autonomous prompt template** (present as a fenced `text` block,
     substituting `<track-id>`; prefix with `/goal ` on OpenCode 2.2.1+ only,

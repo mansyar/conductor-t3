@@ -756,16 +756,18 @@ Projects can move freely between T3 Code and OpenCode without migration.
 
 -   `skills/` — one `SKILL.md` per command, plus on-demand `references/` sub-docs
     (progressive disclosure for cold paths like `recover`, `cleanup`,
-    `pr-and-watch`, `upgrade-v1`, `refresh`), templates, and deterministic Python
-    scripts (`resume.py`, `status.py`).
+    `pr-and-watch`, `manual-fallback`, `issues-and-debt`, `upgrade-v1`,
+    `refresh`), templates (`phase-brief-template.md`, etc.), and deterministic
+    Python scripts (`resume.py`, `status.py`, `phase_guard.py`).
 -   `skills/conductor-setup/assets/agents/` — standalone OpenCode subagent profiles.
--   `skills/conductor-*/assets/` — spec, plan, metadata, review, verification,
-    and PR templates.
+-   `skills/conductor-*/assets/` — spec, plan, metadata, phase-brief, review,
+    verification, and PR templates.
 -   `hooks.json` & `hooks/goal_guard.py` — Antigravity plugin `Stop` hook for
     async-aware autonomous continuation (`.conductor/goal.json`).
 -   `rules/` — host-specific interaction and T3 Code adapter rules
     (`conductor_t3code.md`, `conductor_antigravity.md`).
--   `tests/` — unit tests for `resume.py`, `status.py`, and `goal_guard.py`.
+-   `tests/` — unit tests for `resume.py`, `status.py`, `phase_guard.py`, and
+    `goal_guard.py`.
 -   `gui/` — optional OpenCode Desktop GUI plugin (preserved unchanged).
 -   `plugin.json` — plugin manifest.
 

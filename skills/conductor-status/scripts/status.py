@@ -615,10 +615,10 @@ def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tra
             level = "warn" if t3code else "error"
             add(level, "tooling", f"Configured PR tool '{pr_tool}' not found on PATH.", f"Install {pr_tool} (T3 Code native pull_request_* tools still work without media --attach).")
 
-    # 9. Runtime state (.conductor/runs/*.json)
+    # 9. Runtime state (.conductor/runs/*.json and .conductor/goal.json)
+    track_map = {t["id"]: t for t in tracks}
     runs_dir = os.path.join(".conductor", "runs")
     if os.path.isdir(runs_dir):
-        track_map = {t["id"]: t for t in tracks}
         for fname in sorted(os.listdir(runs_dir)):
             if not fname.endswith(".json"):
                 continue
@@ -630,6 +630,26 @@ def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tra
                 add("warn", "runtime_state", f"Stale run file {rpath} says 'running' for terminal track '{tid}'.", "Run `conductor-implement recover` and choose Clean Stale Run State.")
             elif rdata.get("branch") and not _branch_exists(rdata.get("branch")):
                 add("warn", "runtime_state", f"Run file {rpath} points to missing branch '{rdata.get('branch')}'.", "Run `conductor-implement recover` to clean stale state.")
+
+    goal_path = os.path.join(".conductor", "goal.json")
+    if os.path.isfile(goal_path):
+        gdata = _load_json(goal_path)
+        if not isinstance(gdata, dict):
+            add("warn", "runtime_state", "Invalid JSON in .conductor/goal.json.", "Delete `.conductor/goal.json` to clear corrupt autonomous goal state.")
+        elif gdata.get("active") is True:
+            gtid = str(gdata.get("track") or "").strip()
+            gt = track_map.get(gtid)
+            g_archived = bool(gtid and os.path.isdir(os.path.join(CONDUCTOR_DIR, "archive", gtid)))
+            g_exists = bool(gt or g_archived or (gtid and os.path.isdir(os.path.join(CONDUCTOR_DIR, "tracks", gtid))))
+            g_age_days = _parse_iso_age_days(gdata.get("updated_at") or gdata.get("started_at"))
+            if not gtid or not g_exists:
+                add("warn", "runtime_state", f"Active .conductor/goal.json references missing track '{gtid}'.", "Remove `.conductor/goal.json` or set `\"active\": false`.")
+            elif g_archived or (gt and gt["state"] in ("complete", "reverted", "abandoned")):
+                add("warn", "runtime_state", f"Active .conductor/goal.json references terminal/archived track '{gtid}'.", "Remove `.conductor/goal.json` or set `\"active\": false`.")
+            elif g_age_days is not None and g_age_days >= 1:
+                add("warn", "runtime_state", f"Active .conductor/goal.json for track '{gtid}' is {g_age_days} day(s) old (stale).", "Confirm no autonomous run is active, then remove `.conductor/goal.json` or set `\"active\": false`.")
+            else:
+                add("ok", "runtime_state", f"Active .conductor/goal.json points to track '{gtid}'.")
 
     errors = sum(1 for c in checks if c["status"] == "error")
     warnings = sum(1 for c in checks if c["status"] == "warn")

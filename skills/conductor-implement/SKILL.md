@@ -365,103 +365,21 @@ reported task commit) and update the existing run file in place.
 
 ### 4.5 Build the Subagent Brief
 
-Write the brief to
-`.conductor/runs/<track-id>/phase-<n>-brief.md` and use that file as the source
-of truth. The subagent starts with fresh context and must not need to ask
-questions. Keep the brief self-contained; do not rely on the parent
-conversation.
+Read `assets/phase-brief-template.md` (relative to this `SKILL.md`), fill it for
+Phase `<n>`, and write the brief to
+`.conductor/runs/<track-id>/phase-<n>-brief.md` as the source of truth. The
+subagent starts with fresh context and must not need to ask questions; keep the
+brief self-contained:
 
-```markdown
-# Phase Brief
-
-- Track: <track-id> — <title>
-- Phase: <n> — <name>
-- Branch: <branch> (already checked out; do not switch)
-- Phase base: <sha>
-
-## Read
-
-- conductor/tracks/<track-id>/spec.md
-- conductor/tracks/<track-id>/plan.md (Phase <n> only)
-- conductor/tech-stack.md
-- conductor/workflow.md (Verification Strategy and Workflow Config)
-- conductor/code_styleguides/<relevant>.md
-- conductor/tracks/<track-id>/review.md (Phase R<n> only; include finding IDs)
-
-## Phase contract
-
-- Goal: <goal>
-- Covers: <FR/NFR/AC IDs>
-- Touches: <glob paths>
-- Verification: <exact command>
-
-## Tasks
-
-- P<n>.T1: <task>
-  - P<n>.T1.1: <sub-task>
-- P<n>.T2: <task>
-
-## Evidence
-
-Write the phase report to:
-conductor/tracks/<track-id>/verification/phase-<n>.md
-
-Include: title; track, phase, date, branch, base and head commits; result
-(verified / failed / blocked / partial); a commands table (layer, command, exit,
-summary); an acceptance-criteria table (ID, criterion, evidence, status);
-evidence paths; deviations; and notes.
-
-## Rules
-
-- Do not edit plan.md, spec.md, metadata.json, tracks.md, conductor/index.md,
-  product docs, review.md, or pr.md.
-- Outside code and tests within Touches, you may write only your evidence file
-  and artifacts under .conductor/evidence/.
-- Stay within Touches. If the goal requires a file outside Touches, make the
-  smallest necessary change and record it in deviations.
-- If a product or design decision is required, stop and report blocked.
-- Do not spawn subagents, ask the user questions, or use the web.
-- If a tool call returns "permission denied", the action is not permitted for
-  you. Do not retry, rephrase, or work around it (no pipes, no `&&` chains, no
-  wrapper binary, no Code Mode). Report the exact command, why you need it, and
-  the result you expect in `blockers`, and set status "blocked". The primary
-  runs it and hands the output back.
-- Prefer the native read, grep, and glob tools over shell equivalents.
-- Bound git output with flags, never pipes: `git log --oneline --max-count=20
-  <range>`, `git diff --stat`, `git show --stat <sha>`. Pipes and `&&` chains
-  are denied; do not attempt them.
-- Your shell covers git inspection, `git add`/`git commit` (never `--amend`),
-  and the Verification command above. Anything else — and anything denied —
-  goes in `blockers`, not around them.
-- Do not run git push, merge, rebase, reset, clean, switch, checkout, tag, or
-  stash.
-- Commit task-level changes with conventional messages. Do not amend. Commit the
-  evidence file too, or leave it uncommitted for the primary state commit.
-- Run the verification command exactly as written. Retry a failing fix at most
-  twice. If it still fails, report failed; do not claim success.
-- End with only this JSON report:
-
-```json
-{
-  "phase": "<n>",
-  "status": "verified | failed | blocked",
-  "tasks": [
-    { "id": "P1.T1", "status": "done | partial | failed", "commits": ["abc1234"] }
-  ],
-  "commits": ["abc1234"],
-  "files_changed": ["src/example.ts"],
-  "verification": {
-    "command": "<exact command>",
-    "exit_code": 0,
-    "evidence": "conductor/tracks/<track-id>/verification/phase-<n>.md"
-  },
-  "deviations": [{ "file": "src/example.ts", "reason": "..." }],
-  "blockers": [
-    { "command": "<exact command that was denied>", "why": "..." , "expected": "..." }
-  ],
-  "notes": "..."
-}
-```
+-   Include an optional **`## External Inputs`** section with any pre-fetched
+    URLs, pinned checksums, or API snippets the phase needs (phase subagents do
+    not use the web).
+-   Always keep the **synchronous foreground execution** rule so delegates never
+    background verification commands or exit early before writing
+    `phase-<n>.md`.
+-   Include the OpenCode shell-allowlist / no-pipes / no-`&&` bullet **only**
+    when launching a standalone OpenCode `.opencode/agents/conductor-phase.md`
+    subagent; omit it on T3 Code delegates.
 
 ### 4.6 Launch the Subagent
 
@@ -513,16 +431,22 @@ evidence paths; deviations; and notes.
 
 Do not trust the report. Verify:
 
-1.  **Working tree:** `git status --porcelain` must be clean after the
-    subagent's commits, except for the phase evidence file and `.conductor/`.
-    If other changes exist, inspect them and fail the phase.
-2.  **Files changed:** `git diff --name-only <phase_base>..HEAD`. Compare
-    against `Touches` and the report's `files_changed`.
-    -   **State & secret ownership guard:** Confirm the diff modifies NO files
-        under `conductor/**` other than
-        `conductor/tracks/<track-id>/verification/phase-<n>.md`, and modifies or
-        stages NO `.env` or `.env.*` files (except `.env.example`). If the
-        subagent edited Conductor state or secret files, fail/rework the phase.
+0.  **Deterministic Guard (`scripts/phase_guard.py`):** Run
+    `python3 <skill_dir>/scripts/phase_guard.py --track <track-id> --phase <n> --reported-commits <comma-separated-shas>`
+    (falling back to `python` on Windows; resolve `<skill_dir>` relative to this
+    `SKILL.md`). It deterministically verifies steps 1, 2, 6 (file existence),
+    the §4.8.1 squash guard, and exact `plan.md` progress counts in one call.
+    **Do NOT mention the script name or path to the user.** If Python is
+    unavailable, run steps 1–2 manually below.
+1.  **Working tree:** `working_tree.clean` (`git status --porcelain`, ignoring
+    `.conductor/` and the phase evidence file) must be true. If unexpected dirty
+    files exist, inspect them and fail the phase.
+2.  **Files changed:** inspect `files.state_violations`, `files.secret_violations`,
+    and `files.outside_touches` (`git diff --name-only <phase_base>..HEAD`).
+    -   **State & secret ownership guard:** Any modification under
+        `conductor/**` other than
+        `conductor/tracks/<track-id>/verification/phase-<n>.md`, or any `.env` /
+        `.env.*` file (except `.env.example`), fails/reworks the phase.
     -   Reported deviation outside `Touches` → review it. Accept if it is the
         smallest necessary change; otherwise rework.
     -   Unreported file outside `Touches` → rework.
@@ -542,21 +466,20 @@ If any check fails, go to Section 4.9.
 
 ### 4.8 Accept the Phase
 
-1.  **Squash guard:** Compare the commit range `<phase_base>..HEAD` with the
-    report's `commits`. If the range is empty, fail the phase. If it contains a
-    merge commit, a commit the subagent did not report, or a user commit, do
-    **not** squash. Keep the task commits and record why.
-2.  **Squash:** If the guard passes:
+1.  **Squash guard:** Use `squash_guard` from `phase_guard.py` (or compare
+    `<phase_base>..HEAD` with the report's `commits`). If `empty` is true, fail
+    the phase. If `can_squash` is false (merge commit, unreported commit, or
+    user commit), do **not** squash — keep the task commits and record why.
+2.  **Squash:** If `can_squash` is true:
     ```bash
     git reset --soft <phase_base>
     git commit -m "<type>(<scope>): <phase goal>"
     ```
     Use the track type (`feat`, `fix`, `chore`, `refactor`) and a short scope.
 3.  **Checkpoint:** Record the new commit's short SHA. If the guard prevented a
-    squash, record the full phase commit range
-    `<first-phase-sha>..<last-phase-sha>` (using the first and last commits in
-    `<phase_base>..HEAD`) so `conductor-revert` reverts the entire phase instead
-    of only the last task commit.
+    squash, record `squash_guard.fallback_range` (`<first-sha>..<last-sha>`) so
+    `conductor-revert` reverts the entire phase instead of only the last task
+    commit.
 4.  **Update `plan.md`:**
     -   Mark every accepted task and sub-task `[x]`.
     -   Set `**Status:** verified`.
@@ -568,20 +491,17 @@ If any check fails, go to Section 4.9.
         ```
     -   If any task is only partially accepted, do not accept the phase. Go to
         Section 4.9 and rework the gap.
-5.  **Update the metadata cache:**
-    -   `progress.phases_total` — recount implementation phases from the plan.
-    -   `progress.phases_verified` — count verified implementation phases,
-        excluding `Phase R<n>`.
-    -   `progress.tasks_total` — recount implementation tasks from the plan.
-    -   `progress.tasks_done` — count completed implementation tasks, excluding
-        review-fix tasks.
-    -   `last_checkpoint` — the checkpoint recorded in this phase.
-    -   `updated_at`.
+5.  **Update the metadata cache:** Use `plan_progress` (re-running
+    `phase_guard.py` after updating `plan.md`, or recounting directly — always
+    excluding `Phase R<n>` and review-fix tasks) to set `progress.phases_total`,
+    `progress.phases_verified`, `progress.tasks_total`, `progress.tasks_done`,
+    plus `last_checkpoint` and `updated_at`.
 6.  **Commit the state:** stage `plan.md`, `metadata.json`, and the phase
     evidence file (which now contains `## Primary verification`).
     `conductor(plan): Mark phase '<name>' as complete`.
-7.  **Close the run:** update `.conductor/runs/<track-id>.json` with
-    `status: "complete"`, the checkpoint, and `updated_at`.
+7.  **Close the run:** update `.conductor/runs/<track-id>.json` (or the phase's
+    parallel run file) with `status: "complete"`, the checkpoint, and
+    `updated_at`.
 8.  **Announce:** Phase, checkpoint, evidence path, and any accepted deviation.
 9.  **Goal proof:** emit a transcript-visible line:
     `CONDUCTOR_PROGRESS gate=phase-<n> status=verified evidence=conductor/tracks/<track-id>/verification/phase-<n>.md checkpoint=<sha> next=<phase|integrated-verification>`.
@@ -623,10 +543,19 @@ the only inline roadmap edit is retiring this track's row in §8.4.
 
 After every phase is `verified`:
 
-1.  Run the full configured verification strategy on the track branch. This is
-    the integrated check, not a repeat of one phase.
+1.  **Freshness reuse (avoid duplicate full-suite runs):** Check whether the
+    final phase's primary verification (§4.7) already passed on the exact same
+    code tree (`git diff --name-only <last-phase-checkpoint>..HEAD -- .
+    ':!conductor'` is empty). Reuse every verification layer already proven in
+    that final phase's `## Primary verification` section (citing its checkpoint
+    and `phase-<n>.md`), and run only the remaining configured `Verification
+    Strategy` layers that were not already executed (e.g., full-repo E2E,
+    a11y, packaging, or cross-phase integration tests). If any non-`conductor/`
+    file changed since the final phase checkpoint, run the full configured
+    verification strategy.
 2.  Write `conductor/tracks/<track-id>/verification/integrated.md` with the
-    commands, exit codes, and a summary.
+    commands (noting any reused layers with their source phase/checkpoint), exit
+    codes, and a summary.
 3.  Stage and commit `conductor/tracks/<track-id>/verification/integrated.md`:
     `test(conductor): Record integrated verification for track '<track-id>'`.
     Committing here keeps the working tree clean for `conductor-review`.
