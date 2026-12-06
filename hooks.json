@@ -1,0 +1,11 @@
+{
+  "conductor-goal-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python hooks/goal_guard.py || python3 hooks/goal_guard.py",
+        "timeout": 10
+      }
+    ]
+  }
+}

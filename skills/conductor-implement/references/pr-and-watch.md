@@ -193,13 +193,16 @@ plain non-goal run.
         repository has no status checks for the PR; then continue to Phase B if
         in Goal Mode, or stop otherwise.
 3.  **Watch checks:**
-    -   **On T3 Code (event-driven — never poll or sleep):** call
-        `watch_pull_request(url: <url>, until: "checks")` and end your turn to
-        wait for T3 Code's wakeup. Delegated children never watch. If an outer
-        goal judge wakes the turn early without a PR event, do not call
-        `watch_pull_request` again — wait for the wakeup. When woken by T3 Code,
-        re-read readiness with `pull_request_read(include: ["checks"])`; on
-        failure, pull failing check tails with `ci_logs`. Always call
+    -   **On T3 Code (event-driven — never poll or sleep):** update
+        `.conductor/runs/<track-id>.json` with `status: "watching_ci"` and
+        `updated_at` (so Conductor's Antigravity `Stop` hook allows 0-turn
+        reactive sleep), call `watch_pull_request(url: <url>, until: "checks")`,
+        and end your turn to wait for T3 Code's wakeup. Delegated children never
+        watch. If an outer goal judge wakes the turn early without a PR event,
+        do not call `watch_pull_request` again — wait for the wakeup. When woken
+        by T3 Code, set `.conductor/runs/<track-id>.json` `status: "complete"`,
+        re-read readiness with `pull_request_read(include: ["checks"])`, and on
+        failure pull failing check tails with `ci_logs`. Always call
         `unwatch_pull_request` before handing back to the user.
     -   **On OpenCode / CLI:** Watch with a cap:
         ```bash

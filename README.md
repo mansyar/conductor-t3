@@ -117,20 +117,49 @@ T3 Code providers (Claude, Codex, OpenCode, Antigravity, etc.):
     root (and optionally copy `rules/conductor_t3code.md` into `.agents/rules/`).
 -   **Global (Windows PowerShell):**
     ```powershell
+    $repo = (Get-Location).Path
+
     # Portable global skills directory (Codex / OpenCode / shared tools)
     New-Item -ItemType Directory -Force "$HOME\.agents\skills" | Out-Null
-    Copy-Item -Recurse -Force skills\conductor-* "$HOME\.agents\skills\"
+    Get-ChildItem "$repo\skills" -Directory | ForEach-Object {
+      $dst = Join-Path "$HOME\.agents\skills" $_.Name
+      if (-not (Test-Path $dst)) { New-Item -ItemType Junction -Path $dst -Target $_.FullName | Out-Null }
+    }
 
-    # Antigravity global plugin junction (so Antigravity threads in T3 Code discover Conductor globally)
-    New-Item -ItemType Directory -Force "$HOME\.gemini\config\plugins" | Out-Null
-    New-Item -ItemType Junction -Path "$HOME\.gemini\config\plugins\conductor" -Target (Get-Location)
+    # Antigravity global skills + plugin (T3 Code syncs config\skills -> ~/.gemini/config/skills)
+    New-Item -ItemType Directory -Force "$HOME\.gemini\config\skills", "$HOME\.gemini\config\plugins" | Out-Null
+    Get-ChildItem "$repo\skills" -Directory | ForEach-Object {
+      $dst = Join-Path "$HOME\.gemini\config\skills" $_.Name
+      if (-not (Test-Path $dst)) { New-Item -ItemType Junction -Path $dst -Target $_.FullName | Out-Null }
+    }
+    if (-not (Test-Path "$HOME\.gemini\config\plugins\conductor")) {
+      New-Item -ItemType Junction -Path "$HOME\.gemini\config\plugins\conductor" -Target $repo | Out-Null
+    }
+
+    # Wire plugins (rules + hooks.json) into T3 Code's isolated Antigravity GEMINI_HOME
+    Get-ChildItem "$HOME\.t3\userdata\providers\antigravity" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+      $pluginsLink = Join-Path $_.FullName "config\plugins"
+      if ((Test-Path (Join-Path $_.FullName "config")) -and -not (Test-Path $pluginsLink)) {
+        New-Item -ItemType Junction -Path $pluginsLink -Target "$HOME\.gemini\config\plugins" | Out-Null
+      }
+    }
     ```
 -   **Global (macOS / Linux):**
     ```bash
-    mkdir -p ~/.agents/skills ~/.gemini/config/plugins
-    cp -R skills/conductor-* ~/.agents/skills/
-    ln -sfn "$(pwd)" ~/.gemini/config/plugins/conductor
+    REPO="$(pwd)"
+    mkdir -p ~/.agents/skills ~/.gemini/config/skills ~/.gemini/config/plugins
+    for s in "$REPO"/skills/conductor-*; do
+      ln -sfn "$s" ~/.agents/skills/"$(basename "$s")"
+      ln -sfn "$s" ~/.gemini/config/skills/"$(basename "$s")"
+    done
+    ln -sfn "$REPO" ~/.gemini/config/plugins/conductor
+
+    # Wire plugins (rules + hooks.json) into T3 Code's isolated Antigravity GEMINI_HOME
+    for d in ~/.t3/userdata/providers/antigravity/*/config; do
+      [ -d "$d" ] && [ ! -e "$d/plugins" ] && ln -sfn ~/.gemini/config/plugins "$d/plugins"
+    done
     ```
+    *(Restart T3 Code or start a fresh Antigravity thread after linking so new skills and `hooks.json` are discovered.)*
 
 ### 2. Antigravity
 
@@ -411,14 +440,29 @@ The primary agent:
    The archive move is the PR's last commit, so the merged PR carries it.
    Nothing commits after the merge.
 
-At the end of `conductor-new-track`, the agent offers a ready-to-send `/goal`
-prompt for this whole flow. On OpenCode 2.2.1+, `/goal` lets the native judge
-continue the session until the objective's transcript proof is visible. The
-goal ends at PR open + completion commit: it emits `CONDUCTOR_STOP
-reason=awaiting-merge` and asks the merge question. The judge decides
-continuation only — registry, metadata, plan, evidence, and `review.md` remain
-the source of truth. On older hosts the same prompt works as a plain message
-without autonomous continuation.
+At the end of `conductor-new-track`, the agent offers a ready-to-send autonomous
+prompt for this whole flow:
+
+-   **On Antigravity / T3 Code:** run the prompt **without** Antigravity's
+    `/goal` prefix and let Conductor activate `.conductor/goal.json`. The
+    bundled Antigravity plugin `Stop` hook (`hooks.json` →
+    `hooks/goal_guard.py`) drives autonomous continuation across phases, review,
+    and PR creation while allowing **0-turn reactive sleep** whenever
+    `.conductor/runs/<track-id>.json` records an in-flight `delegate_task`
+    (`running` / `rework` / `reviewing`) or `watch_pull_request`
+    (`watching_ci`). (If you manually invoke Antigravity's built-in `/goal`,
+    the Async Wait Guard falls back to `t3_thread_wait(timeoutMs: 45000)` so
+    built-in `/goal` doesn't thrash on `NO_TOOL_CALL`.)
+-   **On OpenCode 2.2.1+:** prefix with `/goal` so the native judge continues
+    the session until the objective's transcript proof is visible (OpenCode runs
+    subagents in the foreground).
+-   **On older hosts:** paste the prompt without `/goal` for the normal
+    autonomous flow.
+
+In all modes, the autonomous run ends at PR open + completion commit: it emits
+`CONDUCTOR_STOP reason=awaiting-merge` and asks the merge question. The outer
+engine decides continuation only — registry, metadata, plan, evidence, and
+`review.md` remain the source of truth.
 
 If `pr.watch_ci` is true in `conductor/workflow.md`, the agent then watches CI
 for up to `pr.watch_timeout_minutes` (default 15). When every check passes and
@@ -697,7 +741,10 @@ There is no `git reset --hard` path.
     subagents, with a `general` fallback when the agent files are absent, the
     optional `gui/` desktop side panel, plus an optional managed `AGENTS.md`
     block.
--   **Antigravity:** native interactive modals through `rules/conductor_antigravity.md`.
+-   **Antigravity:** native interactive modals through
+    `rules/conductor_antigravity.md`, plus an async-aware plugin `Stop` hook
+    (`hooks.json` → `hooks/goal_guard.py`) for 0-turn reactive sleep during T3
+    Code delegations and CI watches.
 -   **Claude Code:** structured text choice menus.
 
 All hosts use the exact same `conductor/` artifacts and `workflow.md` schema.
@@ -714,9 +761,11 @@ Projects can move freely between T3 Code and OpenCode without migration.
 -   `skills/conductor-setup/assets/agents/` — standalone OpenCode subagent profiles.
 -   `skills/conductor-*/assets/` — spec, plan, metadata, review, verification,
     and PR templates.
+-   `hooks.json` & `hooks/goal_guard.py` — Antigravity plugin `Stop` hook for
+    async-aware autonomous continuation (`.conductor/goal.json`).
 -   `rules/` — host-specific interaction and T3 Code adapter rules
     (`conductor_t3code.md`, `conductor_antigravity.md`).
--   `tests/` — unit tests for `resume.py` and `status.py`.
+-   `tests/` — unit tests for `resume.py`, `status.py`, and `goal_guard.py`.
 -   `gui/` — optional OpenCode Desktop GUI plugin (preserved unchanged).
 -   `plugin.json` — plugin manifest.
 

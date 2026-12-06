@@ -24,13 +24,37 @@ move the track through review to a pull request.
 
 ## Goal Mode
 
-When the user starts this flow with a `/goal` objective (OpenCode 2.2.1+ or a
-T3 Code provider that supports `/goal`), the native judge is an **outer
-continuation engine only**. It decides whether the session takes another turn;
-Conductor files and the Skills decide whether the track is complete. Never treat
-a judge verdict as proof. On T3 Code without `/goal`, the same proof and stop
-lines still serve as the transcript audit log across multi-turn delegation and
-PR watches.
+Autonomous continuation works slightly differently depending on the host:
+
+-   **OpenCode 2.2.1+ (`/goal`):** Subagents run in the foreground, so the native
+    `/goal` judge acts as an **outer continuation engine only**.
+-   **Antigravity / T3 Code (Conductor `Stop` hook — preferred):** Because T3
+    Code `delegate_task` and `watch_pull_request` are external async MCP tools,
+    Antigravity's built-in `/goal` sees `fullyIdle: true` and wakes the primary
+    repeatedly while waiting. Instead of Antigravity's `/goal`, activate
+    Conductor's async-aware plugin `Stop` hook (`hooks.json` →
+    `hooks/goal_guard.py`) by writing `.conductor/goal.json` (gitignored) at the
+    start of an autonomous full-track run:
+    ```json
+    {
+      "track": "<track-id>",
+      "active": true,
+      "mode": "until-awaiting-merge",
+      "started_at": "<ISO timestamp>",
+      "updated_at": "<ISO timestamp>"
+    }
+    ```
+    The hook lets the primary sleep cleanly with 0 turns whenever
+    `.conductor/runs/<track-id>.json` has `status` in `{"running", "rework",
+    "reviewing", "watching_ci"}` (or Antigravity reports `fullyIdle: false`),
+    nudges continuation if the primary stops prematurely between phases or
+    before review/PR, and automatically deactivates `.conductor/goal.json` on
+    `CONDUCTOR_STOP`, merge, or stall.
+
+In all modes, Conductor files and the Skills decide whether the track is
+complete — never treat a judge verdict as proof. On hosts without `/goal` or the
+hook, the same proof and stop lines still serve as the transcript audit log
+across multi-turn delegation and PR watches.
 
 Emit one transcript-visible proof line at each gate, in the same turn the work
 happens:
@@ -75,12 +99,25 @@ flow unless the user explicitly asks. If the judge returns `continue` after
 `awaiting-merge`, the decision is still pending — re-ask the question; do not
 interpret `continue` as merge approval.
 
-**Async Wait Guard (T3 Code):** When an async `delegate_task` is already in
-flight (`.conductor/runs/<track-id>.json` has `status: "running"` with an active
-`taskId`) or a `watch_pull_request` is active, never relaunch the phase, never
-poll `task_status`, and never call `watch_pull_request` again if an outer
-continuation loop wakes the session before the completion or PR event arrives;
-stop calling tools and wait for T3 Code's reactive wakeup.
+**Async Wait Guard (T3 Code & Antigravity):**
+-   **With Conductor `Stop` hook (`.conductor/goal.json`):** Always write
+    `.conductor/runs/<track-id>.json` (`status: "running" | "rework" |
+    "reviewing" | "watching_ci"`) *before* ending the turn for an async
+    `delegate_task` or `watch_pull_request`, and update it (`"reported"` /
+    `"complete"`) when woken. Never relaunch a running phase, poll `task_status`,
+    or re-call `watch_pull_request`.
+-   **Built-in Antigravity `/goal` fallback:** If the user explicitly started
+    the thread with Antigravity's built-in `/goal` and Antigravity's stop hook
+    (`Stop hook blocked termination`) wakes the session while a T3 Code
+    `delegate_task` is still running, do **not** keep ending with `NO_TOOL_CALL`
+    (which burns 10 forced continuations per turn) and do **not** thrash `git
+    status` or `task_status`. Instead, discover and call
+    `t3_thread_wait(threadId: <childThreadId>, timeoutMs: 45000)` (repeating on
+    timeout until the child finishes). When emitting a terminal `CONDUCTOR_STOP`
+    boundary under built-in Antigravity `/goal`, also emit
+    `<!-- GOAL_COMPLETE -->` (for `awaiting-merge`) or `<!-- GOAL_CANCELLED -->`
+    (for hard stops / cancellation) so Antigravity's built-in `/goal` stops
+    cleanly.
 
 ---
 

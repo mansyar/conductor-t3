@@ -196,10 +196,18 @@ Check that:
         targeting another provider, model, or options, pass
         `target: { providerInstanceId, model, options }` to
         `delegate_task(role: "review", isolation: "shared", mode: "async")`.
-    -   Follow a running delegate's `next` guidance and wait for reactive
-        wakeup; never poll `task_status`. On delta re-review (Section 7.3),
-        always launch a **new `delegate_task`** — never reuse via
-        `t3_thread_send`.
+    -   Before ending the turn for an async reviewer `delegate_task`, update
+        `.conductor/runs/<track-id>.json` with `status: "reviewing"`,
+        `session_id: "<taskId>"`, and `updated_at` (so Conductor's Antigravity
+        `Stop` hook allows 0-turn reactive sleep). When the reviewer finishes,
+        update `status: "reviewed"`. Follow a running delegate's `next` guidance
+        and wait for reactive wakeup; never poll `task_status`. If the session
+        was manually started with Antigravity's built-in `/goal` and its stop
+        hook wakes the turn while the reviewer delegate is still running, call
+        `t3_thread_wait(threadId: <childThreadId>, timeoutMs: 45000)` (repeating
+        on timeout until terminal) instead of ending with `NO_TOOL_CALL`. On
+        delta re-review (Section 7.3), always launch a **new `delegate_task`** —
+        never reuse via `t3_thread_send`.
     -   After the reviewer returns, verify `git status --porcelain` is still
         clean (ignoring `.conductor/`) to confirm read-only compliance.
 2.  **On OpenCode (and other hosts):**

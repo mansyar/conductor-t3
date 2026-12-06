@@ -339,31 +339,39 @@ nothing behind.
 9.  **Completion & Next Steps:**
     -   Inform the user that the track is created on `<branch>`, based on
       `<base_branch>`, and that the registry is updated.
-    -   Present the goal prompt from the template below in a fenced code block,
-        substituting the real track id. State that `/goal` works on OpenCode
-        2.2.1+ and T3 Code providers that support `/goal` (such as Antigravity);
-        on T3 Code, reactive wakeups from `delegate_task` and
-        `watch_pull_request` already drive multi-turn runs cleanly without
-        needing `/goal`, and on older hosts or providers without `/goal`, paste
-        the prompt without `/goal` for the normal autonomous flow.
+    -   Present the autonomous implementation prompt from the template below in
+        a fenced code block, substituting the real track id:
+        -   **On Antigravity / T3 Code:** omit the `/goal` prefix and include
+            the `.conductor/goal.json` activation instruction so Conductor's
+            async-aware plugin `Stop` hook (`hooks.json` → `hooks/goal_guard.py`)
+            drives autonomous continuation while allowing 0-turn reactive sleep
+            during T3 Code `delegate_task` and `watch_pull_request` waits. Note
+            that Antigravity's built-in `/goal` cannot see external T3 Code
+            delegates and wakes the primary repeatedly unless `t3_thread_wait`
+            is used as a fallback.
+        -   **On OpenCode 2.2.1+:** keep the `/goal` prefix (OpenCode runs
+            subagents in the foreground, so its native judge works directly).
+        -   **On older hosts:** paste the prompt without `/goal` for the normal
+            autonomous flow.
     -   **T3 Code `agents: "ask"` prefill:** On T3 Code, if `agents.phase` or
         `agents.reviewer` in `conductor/workflow.md` is `"ask"`, ask once now
         (using live enabled providers/models from `orchestrator_capabilities`)
         or note that you can append `Use <provider>:<model> for phases and
-        <provider>:<model> for review` inside the `/goal` prompt so the
-        autonomous run does not stop on turn 1 or before review.
+        <provider>:<model> for review` inside the prompt so the autonomous run
+        does not stop on turn 1 or before review.
     -   Ask the user via the question tool with **single-choice** options:
-        **Use the goal prompt (Recommended)**, **Start now without a goal**,
-        **Not now**.
-    -   On **Start now without a goal**, use the `conductor-implement` skill to
-        begin work directly. Present the transition as a natural progression
-        without mentioning the skill name.
+        **Use the autonomous prompt (Recommended)**, **Start now**, **Not now**.
+    -   On **Start now**, use the `conductor-implement` skill to begin work
+        directly (activating `.conductor/goal.json` on Antigravity / T3 Code).
+        Present the transition as a natural progression without mentioning the
+        skill name.
 
-    **Goal prompt template** (present as a fenced `text` block, substituting
-    `<track-id>`):
+    **Autonomous prompt template** (present as a fenced `text` block,
+    substituting `<track-id>`; prefix with `/goal ` on OpenCode 2.2.1+ only,
+    and omit `/goal ` on Antigravity / T3 Code):
 
     ```text
-    /goal Use the conductor-implement skill to complete track <track-id> on the current branch. Work autonomously through remaining phases, integrated verification, post-review doc sync, conductor-review, up to 2 fix rounds, PR creation, and the single completion commit that archives the track and records pr_url.
+    Use the conductor-implement skill to complete track <track-id> on the current branch. On Antigravity / T3 Code, activate `.conductor/goal.json` (`{"track": "<track-id>", "active": true, "mode": "until-awaiting-merge"}`) so Conductor's async-aware Stop hook guards continuation without waking during delegate or CI waits. Work autonomously through remaining phases, integrated verification, post-review doc sync, conductor-review, up to 2 fix rounds, PR creation, and the single completion commit that archives the track and records pr_url.
 
     Emit CONDUCTOR_PROGRESS at every gate: phase-<n>, integrated-verification, doc-sync, review, review-fix, completion, pr-open.
 
@@ -376,10 +384,9 @@ nothing behind.
     Hard stops: review BLOCK after the allowed rounds, failed or blocked phase, dirty tree, or closed PR. Emit CONDUCTOR_STOP with the reason and stop. The merge question is the one question whose answer you execute rather than stop on.
     ```
 
-    The native goal judge only trusts evidence in the transcript, so the proof
-    lines are what make autonomous completion safe. Conductor remains the sole
-    source of truth; the judge only decides whether the session takes another
-    turn.
+    The continuation engine (OpenCode's `/goal` judge or Conductor's Antigravity
+    `Stop` hook) only decides whether the session takes another turn; Conductor
+    artifacts remain the sole source of truth.
 
 > **Registry note:** `tracks.md` and `conductor/index.md` are committed on the
 > track branch. They merge into the base branch when the track merges. A track
