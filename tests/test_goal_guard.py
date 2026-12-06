@@ -175,6 +175,81 @@ class GoalGuardTests(unittest.TestCase):
             )
             self.assertEqual(res, {})
 
+    def test_parallel_per_phase_run_files_sleep_until_all_siblings_finish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            goal_path = _setup_track(
+                root, run_status="complete", verified_phases=1, total_phases=3
+            )
+            runs_dir = root / ".conductor" / "runs"
+            # Phase 2 finished, Phase 3 still running in parallel worktree.
+            (runs_dir / "20261206-demo-phase-2.json").write_text(
+                json.dumps({"phase": 2, "status": "complete"}), encoding="utf-8"
+            )
+            (runs_dir / "20261206-demo-phase-3.json").write_text(
+                json.dumps({"phase": 3, "status": "running", "session_id": "task-p3"}),
+                encoding="utf-8",
+            )
+            payload = {
+                "cwd": str(root),
+                "terminationReason": "NO_TOOL_CALL",
+                "fullyIdle": True,
+            }
+            self.assertEqual(goal_guard.evaluate_stop(payload), {})
+            self.assertTrue(json.loads(goal_path.read_text(encoding="utf-8"))["active"])
+
+            # Once Phase 3 also finishes, premature stop triggers continuation.
+            (runs_dir / "20261206-demo-phase-3.json").write_text(
+                json.dumps({"phase": 3, "status": "complete"}), encoding="utf-8"
+            )
+            self.assertEqual(goal_guard.evaluate_stop(payload).get("decision"), "continue")
+
+    def test_parallel_workers_running_takes_precedence_over_failed_sibling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            goal_path = _setup_track(root, run_status=None)
+            runs_dir = root / ".conductor" / "runs"
+            (runs_dir / "20261206-demo.json").write_text(
+                json.dumps(
+                    {
+                        "track": "20261206-demo",
+                        "status": "complete",
+                        "workers": [
+                            {"phase": 2, "status": "failed", "session_id": "t2"},
+                            {"phase": 3, "status": "running", "session_id": "t3"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            payload = {
+                "cwd": str(root),
+                "terminationReason": "NO_TOOL_CALL",
+                "fullyIdle": True,
+            }
+            # Still running Phase 3 -> sleep cleanly, keep goal active.
+            self.assertEqual(goal_guard.evaluate_stop(payload), {})
+            self.assertTrue(json.loads(goal_path.read_text(encoding="utf-8"))["active"])
+
+            # Once Phase 3 finishes, the failed sibling stops & deactivates goal.
+            (runs_dir / "20261206-demo.json").write_text(
+                json.dumps(
+                    {
+                        "track": "20261206-demo",
+                        "status": "complete",
+                        "workers": [
+                            {"phase": 2, "status": "failed", "session_id": "t2"},
+                            {"phase": 3, "status": "complete", "session_id": "t3"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(goal_guard.evaluate_stop(payload), {})
+            saved = json.loads(goal_path.read_text(encoding="utf-8"))
+            self.assertFalse(saved["active"])
+            self.assertEqual(saved["stopped_reason"], "run-failed")
+
     def test_hard_stop_run_status_deactivates_goal(self):
         for status in ("failed", "blocked"):
             with tempfile.TemporaryDirectory() as tmp:

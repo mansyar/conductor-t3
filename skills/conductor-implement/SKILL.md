@@ -266,7 +266,11 @@ are strictly enforced. On T3 Code, when the user explicitly asks to parallelize
 independent phases whose `Depends on` are satisfied and whose `Touches` are
 strictly disjoint, you may launch them concurrently via `delegate_task` with
 `isolation: "worktree"` (or separate checkouts), then verify and integrate their
-commits cleanly in plan order before marking each phase `verified`.
+commits cleanly in plan order before marking each phase `verified`. When running
+phases concurrently under Conductor's Antigravity `Stop` hook, write per-phase
+run files (`.conductor/runs/<track-id>-phase-<n>.json`) or record a `workers`
+array in `.conductor/runs/<track-id>.json` so the primary keeps sleeping cleanly
+while any sibling phase is still `running`.
 
 ### 4.1 Read and Validate the Plan
 

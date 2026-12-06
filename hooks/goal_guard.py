@@ -203,6 +203,30 @@ def _parse_phase_counts(plan_path: Path) -> tuple[int, int] | None:
     return (verified, total)
 
 
+def _iter_track_run_files(root: Path, track_id: str) -> list[Path]:
+    """Return all `.conductor/runs/` JSON state files associated with `track_id`."""
+    runs_dir = root / ".conductor" / "runs"
+    if not runs_dir.is_dir():
+        return []
+
+    seen: set[Path] = set()
+    files: list[Path] = []
+
+    def _add(p: Path) -> None:
+        if p.is_file() and p not in seen:
+            seen.add(p)
+            files.append(p)
+
+    _add(runs_dir / f"{track_id}.json")
+    for p in sorted(runs_dir.glob(f"{track_id}-*.json")):
+        _add(p)
+    sub_dir = runs_dir / track_id
+    if sub_dir.is_dir():
+        for p in sorted(sub_dir.glob("*.json")):
+            _add(p)
+    return files
+
+
 def _compute_progress_fingerprint(root: Path, track_id: str) -> str:
     hasher = hashlib.sha256()
 
@@ -222,7 +246,7 @@ def _compute_progress_fingerprint(root: Path, track_id: str) -> str:
         pass
 
     candidate_files = [
-        root / ".conductor" / "runs" / f"{track_id}.json",
+        *_iter_track_run_files(root, track_id),
         root / "conductor" / "tracks.md",
         root / "conductor" / "tracks" / track_id / "plan.md",
         root / "conductor" / "tracks" / track_id / "metadata.json",
@@ -242,21 +266,41 @@ def _compute_progress_fingerprint(root: Path, track_id: str) -> str:
 
 
 def _check_active_async_wait(root: Path, track_id: str) -> tuple[str | None, str | None]:
-    """Return (wait_status, hard_stop_status) from `.conductor/runs/`."""
-    run_paths = [
-        root / ".conductor" / "runs" / f"{track_id}.json",
-        root / ".conductor" / "runs" / f"{track_id}-review.json",
-    ]
-    for run_path in run_paths:
+    """Return (wait_status, hard_stop_status) from `.conductor/runs/`.
+
+    Scans the primary run file, per-phase/review sibling files
+    (`<track-id>-*.json` and `<track-id>/*.json`), and optional `workers` /
+    `phases` / `active_phases` entries so parallel phase runs sleep cleanly
+    until every concurrent worker finishes. Active waits always take precedence
+    over a completed or failed sibling.
+    """
+    hard_stop: str | None = None
+    for run_path in _iter_track_run_files(root, track_id):
         run_data = _read_json(run_path)
         if not run_data:
             continue
-        status = str(run_data.get("status") or "").strip().lower()
-        if status in ASYNC_WAIT_STATUSES:
-            return (status, None)
-        if status in HARD_STOP_RUN_STATUSES:
-            return (None, status)
-    return (None, None)
+
+        statuses: list[str] = []
+        top_status = str(run_data.get("status") or "").strip().lower()
+        if top_status:
+            statuses.append(top_status)
+
+        for list_key in ("workers", "phases", "active_phases"):
+            entries = run_data.get(list_key)
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict):
+                        st = str(entry.get("status") or "").strip().lower()
+                        if st:
+                            statuses.append(st)
+
+        for st in statuses:
+            if st in ASYNC_WAIT_STATUSES:
+                return (st, None)
+            if st in HARD_STOP_RUN_STATUSES and hard_stop is None:
+                hard_stop = st
+
+    return (None, hard_stop)
 
 
 def evaluate_stop(payload: dict[str, Any]) -> dict[str, Any]:
