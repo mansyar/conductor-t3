@@ -318,5 +318,169 @@ class StatusInspectorTests(unittest.TestCase):
             )
 
 
+    def _write_tower(self, root: Path, payload):
+        cdir = root / ".conductor"
+        cdir.mkdir(exist_ok=True)
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        (cdir / "control-tower.json").write_text(text, encoding="utf-8")
+
+    def test_control_tower_absent_and_policy_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"})
+            tower = data["control_tower"]
+            self.assertFalse(tower["present"])
+            self.assertFalse(tower["active"])
+            self.assertEqual(tower["slots_used"], 0)
+            self.assertEqual(tower["awaiting_decision"], [])
+            # No tower section in workflow.md -> off-by-default policy values.
+            self.assertIs(data["workflow_config"]["tower.enabled"], False)
+            self.assertEqual(data["workflow_config"]["tower.max_parallel"], 3)
+
+            (root / "conductor" / "workflow.md").write_text(
+                "# Workflow\n\n## Workflow Config\n\n```yaml\n"
+                "git:\n  base_branch: \"main\"\n"
+                "tower:\n  enabled: true\n  max_parallel: 2\n  report_mode: \"queue\"\n"
+                "```\n",
+                encoding="utf-8",
+            )
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"})
+            self.assertIs(data["workflow_config"]["tower.enabled"], True)
+            self.assertEqual(data["workflow_config"]["tower.max_parallel"], 2)
+            self.assertEqual(data["workflow_config"]["tower.report_mode"], "queue")
+
+    def test_control_tower_ledger_slots_and_awaiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            self._write_tower(
+                root,
+                {
+                    "active": True,
+                    "thread_id": "tower-1",
+                    "link": "[Tower](t3-thread://x)",
+                    "environment_id": "env-1",
+                    "max_parallel": 2,
+                    "report_mode": "queue",
+                    "tracks": {
+                        "track-a": {"state": "running", "branch": "feat/a"},
+                        "track-b": {"state": "blocked", "branch": "feat/b"},
+                        "track-c": {"state": "awaiting-merge", "branch": "feat/c"},
+                        "track-d": {"state": "queued", "branch": "feat/d"},
+                        "track-e": {"state": "cleaned", "branch": "feat/e"},
+                    },
+                },
+            )
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"})
+            tower = data["control_tower"]
+            self.assertTrue(tower["present"])
+            self.assertTrue(tower["active"])
+            self.assertEqual(tower["thread_id"], "tower-1")
+            self.assertEqual(tower["max_parallel"], 2)
+            # blocked and awaiting-merge hold their slots; queued/cleaned do not.
+            self.assertEqual(tower["slots_used"], 3)
+            self.assertEqual(tower["slots_free"], 0)
+            self.assertEqual(tower["awaiting_decision"], ["track-b", "track-c"])
+
+    def test_doctor_flags_invalid_control_tower_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            self._write_tower(root, "{not json")
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"}, doctor=True)
+            self.assertTrue(
+                any(
+                    c["area"] == "control_tower"
+                    and c["status"] == "warn"
+                    and ".conductor/control-tower.json" in c["message"]
+                    for c in data["doctor"]["checks"]
+                )
+            )
+
+    def test_doctor_flags_suspicious_tower_merge_not_on_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            (root / "seed.txt").write_text("seed\n", encoding="utf-8")
+            _git(root, "add", "seed.txt")
+            _git(root, "commit", "-m", "chore: seed")
+            _git(root, "checkout", "-b", "feat/poc-x")
+            (root / "poc-x.txt").write_text("x\n", encoding="utf-8")
+            _git(root, "add", "poc-x.txt")
+            _git(root, "commit", "-m", "feat(poc): x")
+            sha = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, text=True
+            ).strip()
+            _git(root, "checkout", "main")
+            self._write_tower(
+                root,
+                {
+                    "active": True,
+                    "thread_id": "tower-1",
+                    "max_parallel": 2,
+                    "tracks": {
+                        "poc-x": {
+                            "state": "cleaned",
+                            "branch": "feat/poc-x",
+                            "head_sha": sha,
+                            "merge_sha": sha,
+                        }
+                    },
+                },
+            )
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"}, doctor=True)
+            self.assertTrue(
+                any(
+                    c["area"] == "control_tower"
+                    and c["status"] == "warn"
+                    and "merge == its own head" in c["message"]
+                    for c in data["doctor"]["checks"]
+                )
+            )
+
+    def test_doctor_flags_tower_cleaned_but_runfile_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            (root / "seed.txt").write_text("seed\n", encoding="utf-8")
+            _git(root, "add", "seed.txt")
+            _git(root, "commit", "-m", "chore: seed")
+            _git(root, "branch", "feat/poc-y")
+            self._write_tower(
+                root,
+                {
+                    "active": True,
+                    "thread_id": "tower-1",
+                    "max_parallel": 2,
+                    "tracks": {
+                        "poc-y": {
+                            "state": "cleaned",
+                            "branch": "feat/poc-y",
+                            "head_sha": None,
+                            "merge_sha": None,
+                        }
+                    },
+                },
+            )
+            runs = root / ".conductor" / "runs"
+            runs.mkdir(parents=True, exist_ok=True)
+            (runs / "poc-y.json").write_text(
+                json.dumps(
+                    {"track": "poc-y", "status": "running", "branch": "feat/poc-y"}
+                ),
+                encoding="utf-8",
+            )
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"}, doctor=True)
+            self.assertTrue(
+                any(
+                    c["area"] == "control_tower"
+                    and c["status"] == "warn"
+                    and "still says 'running'" in c["message"]
+                    for c in data["doctor"]["checks"]
+                )
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

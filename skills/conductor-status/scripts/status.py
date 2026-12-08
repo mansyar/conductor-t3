@@ -85,6 +85,9 @@ def _parse_workflow_config(workflow_text):
         "pr.merge_method": "merge",
         "agents.phase": "inherit",
         "agents.reviewer": "inherit",
+        "tower.enabled": False,
+        "tower.max_parallel": 3,
+        "tower.report_mode": "queue",
     }
     has_block = "## Workflow Config" in workflow_text
     if not has_block:
@@ -132,6 +135,69 @@ def _parse_workflow_config(workflow_text):
     if not cfg["pr.base"]:
         cfg["pr.base"] = cfg["git.base_branch"]
     return cfg, True, commands
+
+
+# Control-tower ledger states that occupy a parallel slot (rules/conductor_t3code.md §7).
+# "queued" and "cleaned" hold no slot; "blocked"/"awaiting-decision" hold theirs so a
+# stalled track cannot be silently over-subscribed.
+_TOWER_SLOT_STATES = {
+    "running", "rework", "reviewing", "action-needed",
+    "awaiting-merge", "awaiting-decision", "blocked", "merging", "merged", "failed",
+}
+_TOWER_AWAITING_STATES = {"awaiting-merge", "awaiting-decision", "blocked", "action-needed"}
+
+
+def _tower_int(value, default):
+    try:
+        ivalue = int(value)
+    except (TypeError, ValueError):
+        return default
+    return ivalue if ivalue > 0 else default
+
+
+def _parse_control_tower(cfg_max_parallel):
+    """Parse .conductor/control-tower.json (tower runtime binding + ledger); absent -> inactive."""
+    tower = {
+        "present": False,
+        "invalid": False,
+        "active": False,
+        "thread_id": None,
+        "link": None,
+        "environment_id": None,
+        "max_parallel": _tower_int(cfg_max_parallel, 3),
+        "report_mode": "queue",
+        "tracks": {},
+        "slots_used": 0,
+        "slots_free": None,
+        "awaiting_decision": [],
+    }
+    path = os.path.join(".conductor", "control-tower.json")
+    if not os.path.isfile(path):
+        return tower
+    tower["present"] = True
+    data = _load_json(path)
+    if not isinstance(data, dict):
+        tower["invalid"] = True
+        return tower
+    tower["active"] = data.get("active") is True
+    tower["thread_id"] = data.get("thread_id")
+    tower["link"] = data.get("link")
+    tower["environment_id"] = data.get("environment_id")
+    tower["report_mode"] = data.get("report_mode") or "queue"
+    # The runtime file mirrors workflow policy at activation; a declared tower's
+    # runtime value wins locally (declared-but-policy-off projects).
+    tower["max_parallel"] = _tower_int(data.get("max_parallel"), tower["max_parallel"])
+    tracks = data.get("tracks")
+    if isinstance(tracks, dict):
+        tower["tracks"] = {tid: t for tid, t in tracks.items() if isinstance(t, dict)}
+    tower["slots_used"] = sum(
+        1 for t in tower["tracks"].values() if t.get("state") in _TOWER_SLOT_STATES
+    )
+    tower["slots_free"] = max(0, tower["max_parallel"] - tower["slots_used"])
+    tower["awaiting_decision"] = sorted(
+        tid for tid, t in tower["tracks"].items() if t.get("state") in _TOWER_AWAITING_STATES
+    )
+    return tower
 
 
 def _parse_tracks_registry(text):
@@ -525,7 +591,7 @@ def _opencode_goal_guard_installed():
     return any(os.path.isfile(p) for p in candidates)
 
 
-def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tracks, base_ref):
+def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tracks, base_ref, tower=None):
     checks = []
 
     def add(status, area, message, fix=None):
@@ -686,6 +752,38 @@ def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tra
                     "Copy `plugins/conductor-goal-guard.js` to `~/.config/opencode/plugins/` or `<project>/.opencode/plugins/` (see README Installation §4), or remove `.conductor/goal.json`.",
                 )
 
+    # 10. Control tower (.conductor/control-tower.json; T3-only, absent on other projects)
+    if tower is not None:
+        if tower.get("invalid"):
+            add("warn", "control_tower", "Invalid JSON in .conductor/control-tower.json.", "Have the tower thread rewrite the file, or delete it to clear stale tower runtime state.")
+        elif tower.get("present"):
+            tname = tower.get("thread_id") or "unknown thread"
+            if tower.get("active"):
+                add("ok", "control_tower", f"Control tower is active ({tname}); {tower['slots_used']} slot(s) used of {tower['max_parallel']}.")
+            else:
+                add("ok", "control_tower", "Control tower runtime present but inactive (active=false).")
+            if tower["slots_used"] > tower["max_parallel"]:
+                add("warn", "control_tower", f"Control tower ledger holds {tower['slots_used']} slot(s) but max_parallel is {tower['max_parallel']}.", "Wait for a track to clean up or raise tower.max_parallel in workflow.md; do not launch more tracks meanwhile.")
+            for tid in sorted(tower["tracks"]):
+                entry = tower["tracks"][tid]
+                state = entry.get("state")
+                rpath = os.path.join(".conductor", "runs", f"{tid}.json")
+                rdata = _load_json(rpath) if os.path.isfile(rpath) else None
+                if not isinstance(rdata, dict):
+                    rdata = None
+                branch = entry.get("branch")
+                if branch and state != "cleaned" and rdata is None and not _branch_exists(branch):
+                    add("warn", "control_tower", f"Control tower ledger track '{tid}' points to missing branch '{branch}'.", "Sweep the ledger against run files and live branches before launching replacements.")
+                if state == "cleaned" and rdata is not None and rdata.get("status") == "running":
+                    add("warn", "control_tower", f"Control tower ledger says '{tid}' is cleaned but its run file still says 'running'.", "Run `conductor-implement recover` and choose Clean Stale Run State, then re-check the ledger.")
+                merge_sha = entry.get("merge_sha")
+                head_sha = entry.get("head_sha")
+                if state in ("merged", "cleaned") and merge_sha and base_ref:
+                    if merge_sha == head_sha and not _is_ancestor(head_sha, base_ref):
+                        add("warn", "control_tower", f"Control tower track '{tid}' reports state '{state}' with merge == its own head, which is not on the base branch; the merge may not have landed.", "Verify the merge actually landed (or merge now), then have the tower thread correct the ledger before its slot is reused.")
+                    elif not _is_ancestor(merge_sha, base_ref):
+                        add("warn", "control_tower", f"Control tower track '{tid}' merge '{merge_sha}' is not an ancestor of the base branch.", "Fetch and re-check; if the PR is still open this is expected, but a 'merged'/'cleaned' ledger state claims the merge already landed.")
+
     errors = sum(1 for c in checks if c["status"] == "error")
     warnings = sum(1 for c in checks if c["status"] == "warn")
     return {"checks": checks, "errors": errors, "warnings": warnings}
@@ -706,6 +804,7 @@ def collect_status(
 
     workflow_text = _read(os.path.join(CONDUCTOR_DIR, "workflow.md"))
     cfg, has_wf_cfg, commands = _parse_workflow_config(workflow_text)
+    tower = _parse_control_tower(cfg.get("tower.max_parallel"))
 
     rc_top, _, _ = _run_git("rev-parse", "--show-toplevel")
     is_repo = rc_top == 0
@@ -939,6 +1038,7 @@ def collect_status(
         "has_registry": has_registry,
         "git": git_info,
         "workflow_config": cfg,
+        "control_tower": tower,
         "tracks": tracks,
         "archived": {
             "count": len(archived_names),
@@ -1004,7 +1104,7 @@ def collect_status(
 
     if doctor:
         result["doctor"] = _run_doctor(
-            host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tracks, base_ref
+            host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tracks, base_ref, tower=tower
         )
 
     return result

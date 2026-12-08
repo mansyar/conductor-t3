@@ -92,7 +92,8 @@ relative to this `SKILL.md`, not the project root) with `python3` (or `python`):
 Combine flags as requested. Read the JSON output from `stdout` as the
 deterministic source of truth for progress counts, state derivation, drift
 warnings, roadmap join, and doctor checks (including `.conductor/runs/*.json`
-and `.conductor/goal.json` hygiene). **Do NOT mention the script name or path to
+and `.conductor/goal.json` hygiene, plus `.conductor/control-tower.json` ledger
+hygiene when a control tower runtime exists). **Do NOT mention the script name or path to
 the user.** Only perform additional tool calls for live PR queries (`--pr` /
 active track PR), T3 Code thread/worktree enrichment (`t3_worktree_list`,
 `t3_thread_list`), or `--ui` rendering.
@@ -128,12 +129,19 @@ Active: 20261019-auth — Add auth
 Warnings
   - Metadata progress is 8/17; plan is 9/17. Using the plan.
 
+Control tower: active — 2/3 slots used · awaiting decision: 20261019-auth
+
 Archived: 2 tracks (last: 20260930-old-feature)
 ```
 
 Mode details:
 
 -   **Default:** summary table + active track detail + warnings + archive count.
+-   **Control tower** (only when `.conductor/control-tower.json` exists): one line
+    after warnings — tower active/inactive, slots used of `max_parallel`, and the
+    tracks awaiting a tower decision (`awaiting-merge`, `blocked`,
+    `awaiting-decision`, `action-needed`). Omit the line entirely when no tower
+    runtime file exists.
 -   **`status <track>`:** full phase table, task counts, checkpoints, evidence
     links, run state, review findings summary, PR/CI state, archive path/date
     when archived, and warnings.

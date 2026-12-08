@@ -102,7 +102,18 @@ Include a concrete `Fix:` line for every warning or error.
     phase; completed/archived tracks have no `status: running` run file; an
     active `.conductor/goal.json` references an active track and is not stale
     (>24h). Stale runtime files are warnings, not errors.
-10. **PR consistency:** when `pr_url` or `revert_pr_url` exists, do not fetch it
+10. **Control tower:** when `.conductor/control-tower.json` exists (T3 Code only;
+    absent file means no tower — skip silently), check its ledger: tracks in
+    slot-holding states (`running`, `rework`, `reviewing`, `action-needed`,
+    `awaiting-merge`, `awaiting-decision`, `blocked`, `merging`, `merged`, `failed`) must
+    not exceed the cap (`max_parallel` from the runtime file, else
+    `tower.max_parallel` in workflow config; `queued`/`cleaned` hold no slot);
+    a `cleaned` ledger entry whose run file still says `running` is drift; a
+    `merged`/`cleaned` entry whose `merge_sha` is not an ancestor of the base
+    branch is suspicious — especially `merge_sha == head_sha` not on base,
+    which means the merge may never have landed (verify before reusing the
+    slot). All tower findings are warnings, not errors.
+11. **PR consistency:** when `pr_url` or `revert_pr_url` exists, do not fetch it
     here unless `--pr` is also set. Report that `status --pr` is available and
     verifies PR state live.
 
