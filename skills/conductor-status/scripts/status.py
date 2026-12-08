@@ -497,6 +497,34 @@ def _scan_all_branches(base_ref):
     return results
 
 
+def _opencode_goal_guard_installed():
+    """True when the OpenCode goal-guard plugin is discoverable: project-local
+    `.opencode/plugins/` or a global OpenCode plugins directory."""
+    candidates = [
+        os.path.join(".opencode", "plugins", "conductor-goal-guard.js"),
+    ]
+    cfg_dir = os.environ.get("OPENCODE_CONFIG_DIR")
+    if cfg_dir:
+        candidates.append(
+            os.path.join(cfg_dir, "plugins", "conductor-goal-guard.js")
+        )
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        candidates.append(
+            os.path.join(xdg, "opencode", "plugins", "conductor-goal-guard.js")
+        )
+    candidates.append(
+        os.path.join(
+            os.path.expanduser("~"),
+            ".config",
+            "opencode",
+            "plugins",
+            "conductor-goal-guard.js",
+        )
+    )
+    return any(os.path.isfile(p) for p in candidates)
+
+
 def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tracks, base_ref):
     checks = []
 
@@ -650,6 +678,13 @@ def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tra
                 add("warn", "runtime_state", f"Active .conductor/goal.json for track '{gtid}' is {g_age_days} day(s) old (stale).", "Confirm no autonomous run is active, then remove `.conductor/goal.json` or set `\"active\": false`.")
             else:
                 add("ok", "runtime_state", f"Active .conductor/goal.json points to track '{gtid}'.")
+            if opencode and not _opencode_goal_guard_installed():
+                add(
+                    "warn",
+                    "runtime_state",
+                    "Active .conductor/goal.json but the OpenCode goal-guard plugin is not installed; autonomous continuation will not be guarded.",
+                    "Copy `plugins/conductor-goal-guard.js` to `~/.config/opencode/plugins/` or `<project>/.opencode/plugins/` (see README Installation §4), or remove `.conductor/goal.json`.",
+                )
 
     errors = sum(1 for c in checks if c["status"] == "error")
     warnings = sum(1 for c in checks if c["status"] == "warn")

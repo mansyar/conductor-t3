@@ -26,9 +26,12 @@ move the track through review to a pull request.
 
 Autonomous continuation works slightly differently depending on the host:
 
--   **OpenCode 2.2.1+ (`/goal`):** Subagents run in the foreground, so the native
-    `/goal` judge acts as an **outer continuation engine only**.
--   **Antigravity / T3 Code (Conductor `Stop` hook — preferred):** Because T3
+-   **Standalone OpenCode 2.2.1+ (`/goal`):** Subagents run in the foreground, so the native
+    `/goal` judge acts as an **outer continuation engine only**. Do **not** write
+    `.conductor/goal.json` in this mode — the OpenCode goal-guard plugin (when
+    installed) stays dormant without it, so the two continuation engines never
+    compete.
+-   **T3 Code — Antigravity provider (Conductor `Stop` hook — preferred):** Because T3
     Code `delegate_task` and `watch_pull_request` are external async MCP tools,
     Antigravity's built-in `/goal` sees `fullyIdle: true` and wakes the primary
     repeatedly while waiting. Instead of Antigravity's `/goal`, activate
@@ -50,11 +53,26 @@ Autonomous continuation works slightly differently depending on the host:
     nudges continuation if the primary stops prematurely between phases or
     before review/PR, and automatically deactivates `.conductor/goal.json` on
     `CONDUCTOR_STOP`, merge, or stall.
+-   **T3 Code — OpenCode provider (Conductor goal-guard plugin):** The same
+    external-delegate blindness applies — T3 Code `delegate_task` and
+    `watch_pull_request` run outside the OpenCode session, so omit the host
+    `/goal` prefix and instead write the same `.conductor/goal.json` above.
+    Continuation is guarded by Conductor's OpenCode plugin
+    (`plugins/conductor-goal-guard.js`, installed once per machine to
+    `~/.config/opencode/plugins/` or per project to `.opencode/plugins/` — see
+    README Installation §4), which watches turn-end events and applies the
+    identical runs-status sleep, premature-stop nudge, and
+    `CONDUCTOR_STOP`/merge/stall deactivation rules. T3 Code's reactive wakeup
+    resumes the thread after each async wait. Optionally set `"session_id"` in
+    `goal.json` (e.g. from `OPENCODE_SESSION_ID`) to bind the goal to this
+    thread up front; otherwise the plugin adopts and records it on first nudge.
+    T3 Code's OpenCode provider shares the standalone global OpenCode config,
+    so that one global plugin install serves both.
 
 In all modes, Conductor files and the Skills decide whether the track is
-complete — never treat a judge verdict as proof. On hosts without `/goal` or the
-hook, the same proof and stop lines still serve as the transcript audit log
-across multi-turn delegation and PR watches.
+complete — never treat a judge verdict as proof. On hosts without `/goal` or a
+goal guard, the same proof and stop lines still serve as the transcript audit
+log across multi-turn delegation and PR watches.
 
 Emit one transcript-visible proof line at each gate, in the same turn the work
 happens:
@@ -77,9 +95,10 @@ CONDUCTOR_STOP reason=<failed|blocked|dirty-tree|closed-pr|review-block|user-que
 
 The merge boundary ends only the **autonomous** run: after the PR is open and
 the completion commit is pushed, ask the merge question with the question tool,
-emit `CONDUCTOR_STOP reason=awaiting-merge`, and stop the goal. The judge sees a
-pending user decision and returns `blocked`, which pauses the goal. That is the
-intended stop, not a refusal to merge.
+emit `CONDUCTOR_STOP reason=awaiting-merge`, and stop the goal. The guard sees a
+pending user decision and stops without continuing (under standalone `/goal`, the
+judge returns `blocked`, which pauses the goal). That is the intended stop, not a
+refusal to merge.
 
 **Deciding** to merge is always the user's; **executing** the user's answer is
 not goal continuation. When the user answers the merge question, act on that
@@ -95,12 +114,12 @@ writes outside conductor state" governs **autonomous** behavior *before* the
 answer. It does not forbid carrying out the user's explicit answer. Other stop
 lines (`failed`, `blocked`, `dirty-tree`, `closed-pr`, `review-block`,
 `user-question`) are hard boundaries: do not start another phase or re-open the
-flow unless the user explicitly asks. If the judge returns `continue` after
-`awaiting-merge`, the decision is still pending — re-ask the question; do not
-interpret `continue` as merge approval.
+flow unless the user explicitly asks. If a guard or judge nevertheless returns
+`continue` after `awaiting-merge`, the decision is still pending — re-ask the
+question; do not interpret `continue` as merge approval.
 
-**Async Wait Guard (T3 Code & Antigravity):**
--   **With Conductor `Stop` hook (`.conductor/goal.json`):** Always write
+**Async Wait Guard (any host with `.conductor/goal.json`):**
+-   **With a Conductor goal guard (Antigravity `Stop` hook or OpenCode plugin):** Always write
     `.conductor/runs/<track-id>.json` (`status: "running" | "rework" |
     "reviewing" | "watching_ci"`) *before* ending the turn for an async
     `delegate_task` or `watch_pull_request`, and update it (`"reported"` /

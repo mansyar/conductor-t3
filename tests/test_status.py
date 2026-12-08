@@ -268,6 +268,55 @@ class StatusInspectorTests(unittest.TestCase):
             self.assertEqual(goal_checks[0]["status"], "warn")
             self.assertIn("archived", goal_checks[0]["message"])
 
+    def test_doctor_warns_when_opencode_goal_guard_plugin_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            tid = "20261207-demo"
+            (root / "conductor" / "tracks" / tid).mkdir(parents=True)
+            (root / ".conductor").mkdir(parents=True, exist_ok=True)
+            (root / ".conductor" / "goal.json").write_text(
+                json.dumps({"track": tid, "active": True}),
+                encoding="utf-8",
+            )
+            _git(root, "add", "-A")
+            _git(root, "commit", "-m", "init")
+
+            empty_cfg = root / "empty-opencode-config"
+            fake_home = str(root / "fake-home")
+
+            def fake_expanduser(path):
+                return fake_home if path == "~" else path
+
+            env = {
+                "OPENCODE": "1",
+                "OPENCODE_CONFIG_DIR": str(empty_cfg),
+                "XDG_CONFIG_HOME": str(empty_cfg),
+            }
+            with mock.patch("os.path.expanduser", fake_expanduser):
+                data = self._collect(root, env, doctor=True)
+            guard_checks = [
+                c
+                for c in data["doctor"]["checks"]
+                if "goal-guard plugin" in c["message"]
+            ]
+            self.assertEqual(len(guard_checks), 1)
+            self.assertEqual(guard_checks[0]["status"], "warn")
+
+            plugin_dir = root / ".opencode" / "plugins"
+            plugin_dir.mkdir(parents=True)
+            (plugin_dir / "conductor-goal-guard.js").write_text(
+                "// guard\n", encoding="utf-8"
+            )
+            with mock.patch("os.path.expanduser", fake_expanduser):
+                data = self._collect(root, env, doctor=True)
+            self.assertFalse(
+                any(
+                    "goal-guard plugin" in c["message"]
+                    for c in data["doctor"]["checks"]
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

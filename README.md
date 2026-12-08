@@ -117,6 +117,12 @@ T3 Code providers (Claude, Codex, OpenCode, Antigravity, etc.):
 -   **Project-local (works for every T3 Code provider, including Antigravity):**
     copy or symlink `skills/conductor-*` into `.agents/skills/` in the project
     root (and optionally copy `rules/conductor_t3code.md` into `.agents/rules/`).
+-   **OpenCode provider (no isolation, no extra wiring):** T3 Code's OpenCode
+    provider uses your real global OpenCode config (`~/.config/opencode/`,
+    shared with standalone OpenCode) — the `~/.agents/skills` junctions above
+    (OpenCode also discovers `~/.agents/skills` and `~/.claude/skills`) plus
+    the §4 goal-guard plugin install are all it needs. Unlike Antigravity,
+    there is no per-provider isolated config dir to wire.
 -   **Global (Windows PowerShell):**
     ```powershell
     $repo = (Get-Location).Path
@@ -138,11 +144,18 @@ T3 Code providers (Claude, Codex, OpenCode, Antigravity, etc.):
       New-Item -ItemType Junction -Path "$HOME\.gemini\config\plugins\conductor" -Target $repo | Out-Null
     }
 
-    # Wire plugins (rules + hooks.json) into T3 Code's isolated Antigravity GEMINI_HOME
+    # Wire plugins (rules + hooks.json) into T3 Code's isolated Antigravity GEMINI_HOME.
+    # Antigravity's server skips junctions/symlinks there, so write real manifest
+    # files pointing at the repo's real (non-junction) paths instead:
+    $repoParent = Split-Path $repo -Parent
+    $repoName = Split-Path $repo -Leaf
     Get-ChildItem "$HOME\.t3\userdata\providers\antigravity" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-      $pluginsLink = Join-Path $_.FullName "config\plugins"
-      if ((Test-Path (Join-Path $_.FullName "config")) -and -not (Test-Path $pluginsLink)) {
-        New-Item -ItemType Junction -Path $pluginsLink -Target "$HOME\.gemini\config\plugins" | Out-Null
+      $cfgDir = Join-Path $_.FullName "config"
+      if (Test-Path $cfgDir) {
+        @{ entries = @(@{ path = ($repoParent -replace '\\', '/'); include_only = @($repoName) }) } |
+          ConvertTo-Json -Depth 5 | Set-Content (Join-Path $cfgDir "plugins.json") -Encoding utf8
+        @{ entries = @(@{ path = (($repo -replace '\\', '/') + "/skills") }) } |
+          ConvertTo-Json -Depth 5 | Set-Content (Join-Path $cfgDir "skills.json") -Encoding utf8
       }
     }
     ```
@@ -156,9 +169,14 @@ T3 Code providers (Claude, Codex, OpenCode, Antigravity, etc.):
     done
     ln -sfn "$REPO" ~/.gemini/config/plugins/conductor
 
-    # Wire plugins (rules + hooks.json) into T3 Code's isolated Antigravity GEMINI_HOME
+    # Wire plugins (rules + hooks.json) into T3 Code's isolated Antigravity GEMINI_HOME.
+    # Antigravity's server skips junctions/symlinks there, so write real manifest
+    # files pointing at the repo's real (non-junction) paths instead:
+    REPO_PARENT="$(dirname "$REPO")"; REPO_NAME="$(basename "$REPO")"
     for d in ~/.t3/userdata/providers/antigravity/*/config; do
-      [ -d "$d" ] && [ ! -e "$d/plugins" ] && ln -sfn ~/.gemini/config/plugins "$d/plugins"
+      [ -d "$d" ] || continue
+      printf '{"entries":[{"path":"%s","include_only":["%s"]}]}\n' "$REPO_PARENT" "$REPO_NAME" > "$d/plugins.json"
+      printf '{"entries":[{"path":"%s/skills"}]}\n' "$REPO" > "$d/skills.json"
     done
     ```
     *(Restart T3 Code or start a fresh Antigravity thread after linking so new skills and `hooks.json` are discovered.)*
@@ -209,17 +227,27 @@ New-Item -ItemType Junction -Path ".agents\plugins\conductor" -Target "D:\path\t
 
 ### 4. OpenCode
 
-The skills are plain Markdown. Copy or link each `skills/conductor-*` folder into
-a directory listed in your OpenCode `skills` config. For the default global
-skills directory on Windows:
+The skills are plain Markdown. Link (preferred — stays in sync with the repo) or
+copy each `skills/conductor-*` folder into a directory OpenCode discovers: the
+global `~/.config/opencode/skills/`, `~/.agents/skills/`, or `~/.claude/skills/`;
+a project-local `.opencode/skills/` or `.agents/skills/`; or an explicit `skills`
+array entry in `opencode.json`. Windows junctions work — OpenCode (Bun/Node)
+follows them.
 
 ```powershell
+$repo = (Get-Location).Path
 New-Item -ItemType Directory -Force "$HOME\.config\opencode\skills" | Out-Null
-Copy-Item -Recurse skills\conductor-* "$HOME\.config\opencode\skills\"
+Get-ChildItem "$repo\skills" -Directory | ForEach-Object {
+  $dst = Join-Path "$HOME\.config\opencode\skills" $_.Name
+  if (-not (Test-Path $dst)) { New-Item -ItemType Junction -Path $dst -Target $_.FullName | Out-Null }
+}
 ```
 
-Use `.opencode/skills/` for a project-local install, or the equivalent `cp -R` on
-macOS/Linux. During setup, Conductor also writes project-local subagents to
+On macOS/Linux, the equivalent is `ln -sfn` per skill directory. T3 Code's
+OpenCode provider shares this same global config, so one global install serves
+both standalone OpenCode and T3 Code.
+
+During setup, Conductor also writes project-local subagents to
 `.opencode/agents/`:
 
 -   `conductor-phase.md` — executes one phase and returns a structured report.
@@ -227,6 +255,14 @@ macOS/Linux. During setup, Conductor also writes project-local subagents to
 
 Setup fills their shell allowlists from the commands in `conductor/workflow.md`.
 On other hosts, Conductor falls back to the host's general subagent.
+
+**Goal-guard plugin (autonomous runs under T3 Code):** Copy
+`plugins/conductor-goal-guard.js` into `~/.config/opencode/plugins/` (global —
+auto-discovered, no config entry needed) or `.opencode/plugins/` in the project.
+It is the OpenCode counterpart of the Antigravity `Stop` hook: while
+`.conductor/goal.json` is active it applies the same async-aware sleep/nudge
+rules, and it stays dormant otherwise, so standalone `/goal` runs are unaffected.
+`conductor-status --doctor` warns if an active goal has no guard installed.
 
 ### Prerequisites
 
@@ -448,19 +484,30 @@ worktree, or a new worktree thread that frees `<base_branch>` on project root
 via `t3_thread_launch`) for a pristine execution context; the agent also offers
 a ready-to-send autonomous prompt for this whole flow:
 
--   **On Antigravity / T3 Code:** run the prompt **without** Antigravity's
+-   **On T3 Code (Antigravity provider):** run the prompt **without**
+    Antigravity's `/goal` prefix and let Conductor activate
+    `.conductor/goal.json`. The bundled Antigravity plugin `Stop` hook
+    (`hooks.json` → `hooks/goal_guard.py`) drives autonomous continuation across
+    phases, review, and PR creation while allowing **0-turn reactive sleep**
+    whenever `.conductor/runs/<track-id>.json` records an in-flight
+    `delegate_task` (`running` / `rework` / `reviewing`) or
+    `watch_pull_request` (`watching_ci`). (If you manually invoke Antigravity's
+    built-in `/goal`, the Async Wait Guard falls back to
+    `t3_thread_wait(timeoutMs: 45000)` so built-in `/goal` doesn't thrash on
+    `NO_TOOL_CALL`.)
+-   **On T3 Code (OpenCode provider):** also run the prompt **without** a
     `/goal` prefix and let Conductor activate `.conductor/goal.json`. The
-    bundled Antigravity plugin `Stop` hook (`hooks.json` →
-    `hooks/goal_guard.py`) drives autonomous continuation across phases, review,
-    and PR creation while allowing **0-turn reactive sleep** whenever
-    `.conductor/runs/<track-id>.json` records an in-flight `delegate_task`
-    (`running` / `rework` / `reviewing`) or `watch_pull_request`
-    (`watching_ci`). (If you manually invoke Antigravity's built-in `/goal`,
-    the Async Wait Guard falls back to `t3_thread_wait(timeoutMs: 45000)` so
-    built-in `/goal` doesn't thrash on `NO_TOOL_CALL`.)
--   **On OpenCode 2.2.1+:** prefix with `/goal` so the native judge continues
-    the session until the objective's transcript proof is visible (OpenCode runs
-    subagents in the foreground).
+    OpenCode goal-guard plugin (`plugins/conductor-goal-guard.js`, installed
+    once globally per Installation §4) applies the same continuation and
+    0-turn reactive sleep rules, since T3 Code delegates run outside the
+    OpenCode session where a built-in `/goal` judge cannot see them. T3 Code's
+    OpenCode provider shares the standalone global OpenCode config, so the one
+    global plugin install covers both.
+-   **On standalone OpenCode 2.2.1+:** prefix with `/goal` so the native judge
+    continues the session until the objective's transcript proof is visible
+    (OpenCode runs subagents in the foreground). Do not write
+    `.conductor/goal.json` in this mode — the goal-guard plugin stays dormant
+    without it.
 -   **On older hosts:** paste the prompt without `/goal` for the normal
     autonomous flow.
 
@@ -745,7 +792,10 @@ There is no `git reset --hard` path.
 -   **OpenCode:** project-local `conductor-phase` and `conductor-reviewer`
     subagents, with a `general` fallback when the agent files are absent, the
     optional `gui/` desktop side panel, plus an optional managed `AGENTS.md`
-    block.
+    block, and the `conductor-goal-guard` plugin
+    (`plugins/conductor-goal-guard.js`) that guards `.conductor/goal.json`
+    autonomous runs on the OpenCode provider inside T3 Code with the same
+    async-aware sleep/nudge rules as the Antigravity `Stop` hook.
 -   **Antigravity:** native interactive modals through
     `rules/conductor_antigravity.md`, plus an async-aware plugin `Stop` hook
     (`hooks.json` → `hooks/goal_guard.py`) for 0-turn reactive sleep during T3
@@ -769,10 +819,13 @@ Projects can move freely between T3 Code and OpenCode without migration.
     verification, and PR templates.
 -   `hooks.json` & `hooks/goal_guard.py` — Antigravity plugin `Stop` hook for
     async-aware autonomous continuation (`.conductor/goal.json`).
+-   `plugins/conductor-goal-guard.js` — OpenCode goal-guard plugin with the
+    same `.conductor/goal.json` contract, for the OpenCode provider in T3 Code.
 -   `rules/` — host-specific interaction and T3 Code adapter rules
     (`conductor_t3code.md`, `conductor_antigravity.md`).
 -   `tests/` — unit tests for `resume.py`, `status.py`, `phase_guard.py`, and
-    `goal_guard.py`.
+    `goal_guard.py`, plus `test_goal_guard_opencode.mjs` for the OpenCode
+    goal-guard plugin (run with `node --test tests/test_goal_guard_opencode.mjs`).
 -   `gui/` — optional OpenCode Desktop GUI plugin (preserved unchanged).
 -   `plugin.json` — plugin manifest.
 
@@ -781,6 +834,7 @@ Projects can move freely between T3 Code and OpenCode without migration.
 ## Resources
 
 -   [Antigravity Plugins Documentation](https://antigravity.google/docs/plugins)
+-   [OpenCode Plugins Documentation](https://opencode.ai/docs/plugins)
 -   [Claude Code Plugins Documentation](https://code.claude.com/docs/en/discover-plugins)
 -   [GitHub Issues](https://github.com/mansyar/conductor/issues)
 -   Keith Ballinger's original

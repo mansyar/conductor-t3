@@ -354,11 +354,23 @@ uses T3 Code's native orchestration when running inside T3 Code:
      `lint`, and `build` commands into T3 Code project scripts via
      `t3_project_update`. If the project does not also use `.opencode/`, skip
      steps 2–6 below.
+      - **OpenCode-provider goal guard:** When the active T3 Code provider is
+        OpenCode, also verify the Conductor goal-guard plugin is installed
+        (`~/.config/opencode/plugins/conductor-goal-guard.js` or
+        `<project>/.opencode/plugins/conductor-goal-guard.js`; T3 Code's
+        OpenCode provider shares the standalone global config, so the global
+        install covers both). If absent, offer to copy
+        `plugins/conductor-goal-guard.js` there before any autonomous run.
+        `conductor-status --doctor` warns when an active `.conductor/goal.json`
+        has no guard installed. On the Antigravity provider, the `Stop` hook
+        needs no such install.
    - **Standalone OpenCode:** Detected when NOT on T3 Code and running inside
      OpenCode (`OPENCODE`, `OPENCODE_SESSION_ID`, or `AI_AGENT=opencode` is
      set), or when the project root contains `.opencode/`, `opencode.json`, or
      `opencode.jsonc`. A project that uses only global OpenCode configuration
      has none of those files; the environment check covers that case.
+      Standalone runs use native `/goal` and do not write `.conductor/goal.json`;
+      the goal-guard plugin is optional there and stays dormant without it.
    - **Other hosts:** Skip this section and note that `conductor-implement` and
      `conductor-review` will fall back to the host's general subagent.
 2. **Check for Existing Files:** If `.opencode/agents/conductor-phase.md` or
