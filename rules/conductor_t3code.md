@@ -55,8 +55,73 @@ Prefer T3 Code's native PR and CI tools (discoverable via `tool_search` and call
 -   Inspect `t3_worktree_status` (falling back to `t3_worktree_list`) before switching or creating track branches so Conductor respects T3 Code's bound worktree checkout. In a fresh 0-commit T3 worktree branch cut from the resolved base, rename it in place with `git branch -m <branch>` instead of stranding T3's initial empty branch.
 -   Enrich `conductor-status --all` with `t3_worktree_list` and `t3_thread_list` (mentioning threads by verbatim `link`).
 -   During `conductor-implement cleanup`, stop project background tasks (`manage_task`) and offer `t3_thread_organize(action: "settle")` to cleanly trigger `stopOnSettle` project scripts.
--   Use `t3_thread_launch` **only** when the user explicitly selects a new-thread handoff option in `conductor-new-track` §9 or explicitly asks to launch a track in a new top-level thread:
+-   Use `t3_thread_launch` **only** when the user explicitly selects a new-thread handoff option in `conductor-new-track` §9, explicitly asks to launch a track in a new top-level thread, or the current thread is an activated control tower (Section 7) launching under its standing authorization:
     -   Same worktree: `{ "type": "existing_worktree", "worktreePath": "<worktreePath>" }`.
     -   New worktree from project root: switch project root back to `<base_branch>` (or detach at `<base_sha>`) first so Git frees `<branch>`, then pass `{ "type": "worktree", "baseRef": "<branch>", "startFromOrigin": false }` (omit `branch` to avoid branch-exists errors; `conductor-implement` §3.2 checks out `<branch>` in the new worktree).
     -   Project root: `{ "type": "root" }`.
     -   Always mention the launched thread by its verbatim `link` in your reply.
+
+## 7. Control Tower (Multi-Thread Dispatch)
+
+Control tower mode is an **opt-in T3 Code-only** role: one long-lived thread at the project root mints tracks and arbitrates decisions while each track runs in its own implementation thread (a full `conductor-implement` primary in its own worktree, still delegating phases via Section 2). It is **off by default** and dormant on every non-T3 host; it never alters any committed `conductor/**` artifact format. Two layers, deliberately separate:
+
+-   **Policy (committed, shared):** optional `tower:` section in `conductor/workflow.md` — `enabled: false` (default; an absent section means the same), `max_parallel: 3`, `report_mode: "queue"`. Policy alone never makes a thread a tower.
+-   **Role (runtime, per-thread, gitignored):** `.conductor/control-tower.json` in the project-root checkout binds the tower role to one `threadId`:
+
+    ```json
+    {
+      "active": true,
+      "thread_id": "<t3 thread id>",
+      "link": "<verbatim link or null>",
+      "environment_id": "<environment id or null>",
+      "project_root": "<absolute path>",
+      "activated_at": "<ISO timestamp>",
+      "max_parallel": 3,
+      "report_mode": "queue",
+      "tracks": {
+        "<track-id>": {
+          "thread_id": "<impl thread id or null while queued>",
+          "link": "<verbatim link or null>",
+          "worktree_path": "<absolute path or null>",
+          "branch": "<branch>",
+          "base_branch": "<base>",
+          "depends_on": [],
+          "state": "queued|running|awaiting-decision|awaiting-merge|blocked|action-needed|failed|merging|merged|cleaned",
+          "pr_url": null,
+          "head_sha": null,
+          "queued_at": "<ISO timestamp>",
+          "launched_at": "<ISO timestamp or null>",
+          "last_report_at": "<ISO timestamp or null>"
+        }
+      }
+    }
+    ```
+
+**Activation handshake** (triggered by the user declaring e.g. "make this thread the control tower"): (1) confirm peer-thread tools (`t3_thread_launch`, `t3_thread_send`, `t3_thread_read`) are discoverable — if not, refuse activation with the reason instead of faking it; (2) confirm this thread is bound to the project-root checkout — a thread inside a track worktree cannot mint tracks, so direct the user to a root thread (or `t3_worktree_handoff`) instead; (3) if `control-tower.json` already names a different active `thread_id`, stop and ask whether to replace that tower — **one active tower per project**, never two; (4) write the runtime file (own thread id from launch context/`T3CODE_THREAD_ID` when available), pin the thread via `t3_thread_organize(action: "pin")`, and state the standing authorization back in plain words. **Deactivation** ("tower off") sets `active: false`: no new spawns, but in-flight tracks keep reporting to this thread until drained (`cleaned`), and the ledger is retained for the next activation's reconciliation sweep.
+
+**Standing authorization boundary:** activation pre-authorizes only the *launch* of an implementation thread per track — after the normal per-track spec/plan approval in `conductor-new-track`. It never pre-authorizes merging (always asked), secret entry, or implementation by the tower itself.
+
+**Tower thread rules:**
+
+-   The tower **never implements a spawned track and never writes `conductor/**` inside an impl thread's worktree**. It owns: `roadmap.md` and track scaffolding before launch (existing skills), the ledger, and the merge queue. Each impl thread is the sole writer of its track's state on its branch (existing `conductor-implement` ownership).
+-   On each `conductor-new-track` run, classify from the runtime file: *active + `thread_id` is this thread* → tower flow; *active but a different thread* → this thread is not a dispatcher (notify with the tower's verbatim `link`, offer foreground mode, never become a second tower); *inactive/absent* → unchanged §9 flow. Policy `tower.enabled: true` in a non-tower thread only adds an "activate this thread as tower, then spawn" §9 option.
+-   **Slots:** `queued` holds no slot; `running`, `awaiting-decision`, `awaiting-merge`, `blocked`, `action-needed`, `failed`, `merging`, and `merged` (not yet cleaned) each hold one, up to `max_parallel`. At cap, scaffold the track, record it `queued`, and say so — do not launch. When a `cleaned` report frees a slot, auto-launch the oldest queued track whose `depends_on` are all merged ancestors of the base (existing dependency rule); otherwise it stays queued.
+-   **Reporting up:** impl threads send terminal reports with `t3_thread_send(mode: "queue")` (never `steer` — a report must not hijack the tower's current turn) *before* emitting their `CONDUCTOR_STOP` line. Report grammar (single line, machine-checkable):
+
+    ```text
+    CONDUCTOR_REPORT track=<id> status=awaiting-merge pr=<url> head=<sha> archived=conductor/archive/<id>
+    CONDUCTOR_REPORT track=<id> status=blocked reason=<slug> evidence=<path|none> next="<one-line decision needed>"
+    CONDUCTOR_REPORT track=<id> status=failed reason=<slug> evidence=<path|none>
+    CONDUCTOR_REPORT track=<id> status=action-needed kind=secret thread=<impl link>
+    CONDUCTOR_REPORT track=<id> status=running note="<blocker cleared>"
+    CONDUCTOR_REPORT track=<id> status=merged pr=<url> merge=<sha>
+    CONDUCTOR_REPORT track=<id> status=cleaned
+    ```
+
+    Dedupe on `(track, status, head)`; verify any surprising report against ground truth before acting — impl worktree run file (`.conductor/runs/<track-id>.json`) and live PR state outrank the report, which outranks the ledger. The tower is the ledger's only writer.
+-   **Decisions down:** the tower asks the user in the tower thread (question tool), then sends one decision message back (`mode: "queue"`): `CONDUCTOR_DECISION track=<id> action=merge|leave-open|stop|rework detail="<optional>"`. If the impl thread already has a pending user question, answer that via `t3_pending_request` instead and do not also send a decision (one answer, one execution). The impl thread executes the decision in its own checkout; executing it is not goal continuation and must not reactivate `.conductor/goal.json`.
+-   **Merge queue:** FIFO by `awaiting-merge` report time, one merge instruction outstanding at a time. After a merge, instruct the next impl thread to fetch/rebase in its own worktree and resolve registry conflicts (`tracks.md`, `index.md`) there — the tower never resolves another thread's branch.
+-   **Secrets:** credential prompts (`request_secret`, `gh auth`) happen locally in the impl thread. Reports carry only `action-needed` + the impl `link`; secret content never enters a report or the ledger. On resume the impl sends the single non-terminal `status=running` notice.
+-   **Tower loss:** one send attempt, no retry loop. On failure the impl records the intended report (`last_report`/`report_error` in its run file), surfaces locally, and stops. A later tower (same checkout) reconciles on activation and whenever a report names an unknown track: ledger → each impl worktree's run file → live PR state, then continues.
+-   **Human override:** a direct user instruction inside an impl thread always executes locally; routing is a default channel, not a permission system. The impl thread still reports the outcome (`merged`/`cleaned`/new state) afterward so the ledger stays truthful.
+-   **Multi-project:** one tower per project root. Activate only in a thread whose `project_root` matches this checkout; never spawn tracks for another project.
