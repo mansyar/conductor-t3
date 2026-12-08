@@ -118,6 +118,26 @@ flow unless the user explicitly asks. If a guard or judge nevertheless returns
 `continue` after `awaiting-merge`, the decision is still pending — re-ask the
 question; do not interpret `continue` as merge approval.
 
+**Control tower mode (T3 Code only):** when the prompt or run file names a
+`control_tower` (Section 4.4), this thread was spawned by a control tower
+(rules/conductor_t3code.md Section 7) and the decision surface moves there:
+send one `CONDUCTOR_REPORT` line to the tower with
+`t3_thread_send(mode: "queue")` *before* every `CONDUCTOR_STOP` boundary
+(hard stops and `awaiting-merge`), and do **not** ask the merge question
+locally. The tower asks the user and returns a `CONDUCTOR_DECISION`; executing
+that decision is an ordinary executor turn, not goal continuation — never
+reactivate `.conductor/goal.json` for it. If the report send fails, record the
+intended line in the run file (`last_report`/`report_error`), surface it
+locally, and stop (one attempt, no retry loop); a later tower reconciles from
+the run file. Secrets stay local: send only `status=action-needed
+kind=secret`, prompt via `request_secret`/`gh auth` in this thread, and send
+one `status=running` notice when the blocker clears. A direct instruction
+from the user in *this* thread always executes locally (routing is a default
+channel, not a permission gate); send the outcome report afterward so the
+tower ledger stays truthful. If a guard returns `continue` after a tower
+`awaiting-merge` report, do not convert it into a local merge question —
+remain stopped until a decision arrives.
+
 **Async Wait Guard (any host with `.conductor/goal.json`):**
 -   **With a Conductor goal guard (Antigravity `Stop` hook or OpenCode plugin):** Always write
     `.conductor/runs/<track-id>.json` (`status: "running" | "rework" |
@@ -372,10 +392,20 @@ adding a noisy per-phase `in_progress` commit to Git history.
       "target": null,
       "brief": ".conductor/runs/<track-id>/phase-1-brief.md",
       "last_report": null,
+      "report_error": null,
+      "control_tower": null,
       "started_at": "<ISO timestamp>",
       "updated_at": "<ISO timestamp>"
     }
     ```
+
+Tower fields (T3 Code control tower mode only, rules/conductor_t3code.md
+Section 7): `control_tower: {"thread_id": "<id>", "link": "<link>"}` is set
+when this thread was spawned by a tower; `last_report` holds the last
+`CONDUCTOR_REPORT` line successfully sent (or the last subagent report for
+ordinary runs); `report_error` holds an intended tower report that failed to
+send, for the tower's reconciliation sweep. Non-tower runs leave all three
+as shown (`last_report` keeps its ordinary subagent-report meaning).
 
 If resuming or reworking a phase (including a legacy plan where `**Status:**
 in_progress` was already committed), keep the existing `phase_base` from the run

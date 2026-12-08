@@ -53,3 +53,15 @@ uncommitted work without explicit confirmation.
         user confirms via the question tool that no subagent is active.
 7.  Never run `git reset --hard`, `git clean`, or `git checkout -- .`. Never
     delete uncommitted work. If the branch is dirty, stop.
+
+**Control tower relaunch (T3 Code only):** if the run file has
+`control_tower` set and this thread is dead/stale while its worktree is
+intact, the tower may launch a *fresh* implementation thread bound to the
+same worktree (`t3_thread_launch` with `existing_worktree`) whose first
+message is a recover packet: track id, this run file's path, branch, and
+the instruction to run this recover flow. Before relaunching, verify the
+old thread is settled/archived or the user confirms it is dead — never run
+two live implementation threads for one track. The relaunched thread keeps
+the existing `control_tower` fields, sends one `status=running` resume
+notice to the tower after triage, and reports the eventual terminal state
+as usual.

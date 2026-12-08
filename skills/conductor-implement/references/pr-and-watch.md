@@ -234,7 +234,23 @@ plain non-goal run.
     If a condition fails, report which one, emit
     `CONDUCTOR_STOP reason=awaiting-merge pr=<url> archived=conductor/archive/<track-id>`
     in Goal Mode, and stop. Never bypass required review, branch protection, or
-    a draft state.
+    a draft state. In tower mode, first send
+    `CONDUCTOR_REPORT track=<id> status=blocked reason=merge-not-ready evidence=<none>` naming the failed condition in your local report; the tower arbitrates next steps.
+    **Tower-mode variant (steps 7–11):** when the run file has
+    `control_tower` set, do not ask the question locally. Instead send
+    `CONDUCTOR_REPORT track=<id> status=awaiting-merge pr=<url> head=<sha> archived=conductor/archive/<track-id>`
+    to the tower (`t3_thread_send(mode: "queue")`, one attempt), emit the
+    `CONDUCTOR_STOP reason=awaiting-merge` line, and stop. Steps 8–11 below
+    then run unchanged when the tower returns `CONDUCTOR_DECISION …
+    action=merge`; `action=leave-open|stop` ends the turn with no local
+    question pending; `action=rework` means push the requested fix commits
+    on `<branch>`, re-read PR state until `headSha == git rev-parse HEAD`,
+    and send a fresh `awaiting-merge` report with the new head. A merge
+    rejection in step 10 (e.g. conflicts after the base advanced) is reported
+    to the tower as `status=blocked reason=merge-conflict` with the host
+    message in `next=` — the tower serializes the merge queue and tells this
+    thread to fetch/rebase in its own worktree; never resolve another
+    branch's conflicts here.
 7.  Ask one single-choice question: **Merge now** (Recommended), **Leave open**,
     **Stop**. Use the host's native question tool (`question` on OpenCode,
     `ask_question` on T3 Code / Antigravity); otherwise numbered text options,
@@ -283,3 +299,9 @@ plain non-goal run.
     -   Then run `references/cleanup.md` (§9.3) for any other merged branches
         and for the background-process step. Do not re-confirm this branch; it
         is gone.
+    -   **Tower mode:** after the merge and the branch deletions above,
+        report terminal state to the tower — `status=merged` (with `pr` and
+        `merge=<merge-sha>`) once `MERGED` is proven, then `status=cleaned`
+        once the local/remote branch is gone and any §9.3 cleanup for this
+        track finished. `cleaned` is what frees the tower slot; if the send
+        fails, record both intended lines in the run file and stop.

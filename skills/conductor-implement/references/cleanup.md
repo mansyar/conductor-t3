@@ -106,3 +106,12 @@ then `conductor/archive/<track-id>/metadata.json`.
 
 9.  Report stopped background processes, deleted branches, skipped candidates,
     and any branch whose merge could not be proven.
+
+10. **Control tower mode (T3 Code only):** when cleanup follows a track whose
+    run file has `control_tower` set, after this track's branch deletions are
+    done send `CONDUCTOR_REPORT track=<id> status=cleaned` to the tower (one
+    `t3_thread_send(mode: "queue")` attempt; on failure record it in
+    `report_error` in the run file). The tower frees the track's slot only on
+    `cleaned` — reporting it here, not at merge time, is what lets a queued
+    track auto-launch. Cleanup of other projects' or non-tower tracks sends
+    nothing.
