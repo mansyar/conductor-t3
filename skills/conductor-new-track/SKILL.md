@@ -52,6 +52,15 @@ Before starting the planning process, you MUST locate and read the project's fou
     section of `conductor/product.md`. Use it to seed the spec interview and
     avoid re-asking questions the project has already answered.
 
+5.  **Classify Control Tower Role (T3 Code only):** If
+    `.conductor/control-tower.json` exists, read it and classify this thread:
+    *active and `thread_id` is this thread* (you are the tower), *active but a
+    different `thread_id`* (another thread is the tower), or *inactive/absent*
+    (normal flow). A malformed file counts as inactive — report it, never
+    silently overwrite it. Absent file: no tower behavior, do not create one.
+    See rules/conductor_t3code.md Section 7 for the full protocol; Section 9
+    branches on this classification.
+
 ---
 
 ## 2. New Track Initialization
@@ -380,10 +389,41 @@ nothing behind.
         or note that you can append `Use <provider>:<model> for phases and
         <provider>:<model> for review` inside the prompt so the autonomous run
         does not stop on turn 1 or before review.
+    -   **Control tower branch (T3 Code, Section 1 step 5 classification):**
+        Follow rules/conductor_t3code.md Section 7. (a) *This thread is the
+        active tower:* standing authorization replaces the start-here question
+        below — do not ask it. Count held slots in the ledger (`queued` holds
+        none; `running`, `awaiting-decision`, `awaiting-merge`, `blocked`,
+        `action-needed`, `failed`, `merging`, `merged` each hold one) against
+        `max_parallel`. At cap: record the track `queued` in the ledger
+        (`thread_id`/`link`/`worktree_path` null), tell the user it is queued
+        (with its position), and stop — the scaffold commit on `<branch>`
+        already landed. Slot free: launch a worktree implementation thread
+        (`t3_thread_launch`, `{ "type": "worktree", "baseRef": "<branch>",
+        "startFromOrigin": false }` after switching project root back to
+        `<base_branch>` as in *Execute the chosen handoff* step 3; omit
+        `branch`), with `delegatedFrom` naming this tower thread, the usual
+        title, and the **tower variant** of the Autonomous prompt template
+        below (plus any pre-resolved `agents: "ask"` overrides). From the
+        launch result, write the ledger entry (`thread_id`, verbatim `link`,
+        `worktree_path` via `t3_thread_read` when returned else null,
+        `branch`, `base_branch`, `depends_on`, `state: "running"`,
+        `launched_at`), reply with the link verbatim and the slot count, and
+        stop — never implement a spawned track in the tower thread.
+        (b) *Another thread is the active tower:* do not spawn here and never
+        become a second tower; name the tower by its verbatim `link` from the
+        runtime file and offer only `Start now (this thread)` (foreground) or
+        `Not now`, then stop. (c) *Inactive/absent but policy
+        `tower.enabled: true`:* add one §9 option — `Activate this thread as
+        the control tower, then start in a new worktree thread (Recommended)`
+        — running the Section 7 activation handshake on selection, then
+        branch (a). A malformed runtime file is inactive: report it and use
+        the normal flow.
     -   **Inspect worktree context on T3 Code:** Before presenting the handoff
         question on T3 Code, call `t3_worktree_status` (if not already fetched in
         Section 4) so the options match whether this thread is attached to a
-        worktree (`worktreePath` present) or on project root.
+        worktree (`worktreePath` present) or on project root. Skip this and
+        the start-here question entirely when branch (a) above applies.
     -   Ask the user via the question tool with **single-choice** options:
         -   **On T3 Code — already attached to a worktree:**
             1. `(Recommended) Start now (this thread)` — begins
@@ -460,6 +500,15 @@ nothing behind.
     Never decide the merge for me, force-push, reset, or write outside conductor state. That limit governs your autonomous behavior only; it does not forbid carrying out my explicit answer.
 
     Hard stops: review BLOCK after the allowed rounds, failed or blocked phase, dirty tree, or closed PR. Emit CONDUCTOR_STOP with the reason and stop. The merge question is the one question whose answer you execute rather than stop on.
+    ```
+
+    **Tower variant (only for tracks spawned by an activated control tower):**
+    replace the template's "Then emit CONDUCTOR_STOP … and ask me …" paragraph
+    with the following, and record the tower in your run file
+    (`control_tower: {thread_id, link}`):
+
+    ```text
+    You were spawned by a control tower thread (threadId <tower-thread-id>, link <tower-link>). Do NOT ask the merge question locally. Before every CONDUCTOR_STOP, send exactly one report to the tower with t3_thread_send(mode: "queue") — awaiting-merge (with pr and head), blocked/failed (with reason and evidence path), merged, or cleaned — as a single CONDUCTOR_REPORT line per rules/conductor_t3code.md Section 7; then emit the CONDUCTOR_STOP line. If the send fails, record the intended report in your run file (last_report/report_error), surface it locally, and stop: never retry in a loop. For secrets/credentials, prompt locally (request_secret / gh auth) and send only `status=action-needed kind=secret` — never put secret content in a report; after the blocker clears, send one `status=running` resume notice. When a CONDUCTOR_DECISION message arrives from the tower (action=merge|leave-open|stop|rework), that turn executes the decision under the skill rules (merge + cleanup steps, or push fixes and re-report awaiting-merge with the new head for rework); executing it is not goal continuation — do not reactivate .conductor/goal.json for it. A direct instruction from the user in this thread always executes locally; still send the outcome report afterward.
     ```
 
     The continuation engine (standalone OpenCode's `/goal` judge, Conductor's
