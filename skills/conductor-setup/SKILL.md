@@ -287,6 +287,7 @@ project-specific document, not a generic copy.
       `"<provider>:<model>"` (e.g., `opencode:opencode-go/deepseek-v4.1-flash`).
       On standalone OpenCode or other hosts, set both to `"inherit"` without
       asking (OpenCode uses `.opencode/agents/`).
+    - Control tower policy (T3 Code only; forced off on every other host): whether this project may use a long-lived tower thread that spawns one implementation thread per track and arbitrates blockers/merges (see rules/conductor_t3code.md Section 7). Default `enabled: false` — recommend enabling only when the user plans to run several tracks in parallel or wants implementation decisions centralized in one thread; set `max_parallel` (default 3) and `report_mode` (`"queue"`). If declined or not on T3 Code, write the defaults with `enabled: false` and ask no follow-ups. Enabling the policy never activates a thread by itself; activation stays an explicit in-thread declaration later. If the user enables it here and this session is a T3 Code project-root thread, offer: "Activate this thread as the control tower now?" — on yes, run the activation handshake in rules/conductor_t3code.md Section 7; on no, state that the user can declare it later in any root thread with "make this thread the control tower".
     - Documentation sync expectations
     - Release/deployment flow
     - Any project-specific verification steps

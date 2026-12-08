@@ -71,6 +71,10 @@ pr:
 agents:
   phase: "inherit"
   reviewer: "inherit"
+tower:
+  enabled: false
+  max_parallel: 3
+  report_mode: "queue"
 ```
 
 ## Development Commands
