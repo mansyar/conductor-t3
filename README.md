@@ -58,6 +58,11 @@ artifacts 100% backward-compatible:
     offers `t3_thread_organize("settle")` during cleanup, optionally syncs
     project scripts via `t3_project_update`, and requests credentials safely
     via `request_secret`.
+-   **Optional control tower (multi-thread dispatch):** an explicitly declared,
+    long-lived project-root thread mints tracks and arbitrates decisions while
+    each track runs in its own implementation thread (spawned via
+    `t3_thread_launch`, reporting back via `t3_thread_send`). Off by default;
+    see *Control tower mode* under Usage.
 
 --------------------------------------------------------------------------------
 
@@ -103,6 +108,11 @@ branch-and-evidence workflow:
     follow-ups in Now / Next / Later buckets. Entries store intent only;
     `conductor-status --roadmap` joins them to live track state and reports
     drift, and completed items are retired from the roadmap on merge.
+-   **Optional control tower.** On T3 Code, one declared root thread can
+    dispatch tracks into per-track implementation threads, relay blockers and
+    merge decisions, and keep spawning while earlier tracks run — without the
+    tower ever implementing or touching another thread's worktree. Off by
+    default and dormant everywhere else.
 -   **No git notes.** Task summaries live in the plan and the evidence files.
 
 --------------------------------------------------------------------------------
@@ -484,6 +494,42 @@ worktree, or a new worktree thread that frees `<base_branch>` on project root
 via `t3_thread_launch`) for a pristine execution context; the agent also offers
 a ready-to-send autonomous prompt for this whole flow:
 
+**Control tower mode (T3 Code, optional, off by default).** Activation is
+conversational, not a slash command: in a project-root thread, say *"make this
+thread the control tower"*. The thread verifies peer-thread tools, checks no
+other tower is active for the project (one tower per project root), writes
+the gitignored `.conductor/control-tower.json` runtime/ledger, pins itself,
+and states the standing authorization back: after each track's normal
+spec/plan approval it may spawn that track's implementation thread without
+asking again — merging is never pre-authorized. Project policy lives in
+`conductor/workflow.md`:
+
+```yaml
+tower:
+  enabled: false   # default; absent section means the same
+  max_parallel: 3
+  report_mode: "queue"
+```
+
+With a tower active, `conductor-new-track` runs *in the tower thread* spawn
+instead of asking where to start: at the parallel cap the track is scaffolded
+and queued (auto-launched when a slot frees; blocked tracks hold their slot),
+otherwise a worktree implementation thread is launched with a
+report-to-tower prompt. That thread is a full `conductor-implement`; instead
+of asking its merge question locally it sends one `CONDUCTOR_REPORT` line to
+the tower before its `CONDUCTOR_STOP` — `awaiting-merge` with the PR/head,
+`blocked`/`failed` with reason and evidence, `action-needed` for local
+secret prompts (never secret content), then `merged`/`cleaned` at the end.
+The tower asks **you**, then sends one `CONDUCTOR_DECISION`; the implementation
+thread executes it in its own checkout (merge + cleanup, leave-open, or
+rework-and-re-report). Merges serialize through the tower's queue; the next
+implementation thread rebases in its own worktree and resolves registry
+conflicts. Say *"tower off"* to deactivate: in-flight tracks keep reporting
+until cleaned, and a later tower reconciles from the ledger, impl run files,
+and live PR state. A direct instruction inside an implementation thread
+always wins locally and is still reported afterward. Full protocol:
+[Section 7 of the T3 Code adapter](rules/conductor_t3code.md).
+
 -   **On T3 Code (Antigravity provider):** run the prompt **without**
     Antigravity's `/goal` prefix and let Conductor activate
     `.conductor/goal.json`. The bundled Antigravity plugin `Stop` hook
@@ -740,6 +786,7 @@ There is no `git reset --hard` path.
 | `conductor/migration-report.md` | Legacy track inventory created by a 1.x upgrade. |
 | `.conductor/evidence/` | Large artifacts; gitignored. |
 | `.conductor/runs/` | Phase briefs and run state; gitignored. |
+| `.conductor/control-tower.json` | Control tower runtime binding + track ledger (T3 Code only, when a tower is/was activated); gitignored, never committed. |
 | `.conductor/backups/` | Pre-upgrade backups; gitignored. |
 
 --------------------------------------------------------------------------------
