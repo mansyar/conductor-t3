@@ -482,5 +482,49 @@ class StatusInspectorTests(unittest.TestCase):
             )
 
 
+    def test_doctor_flags_active_tower_without_thread_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            self._write_tower(
+                root,
+                {"active": True, "thread_id": None, "max_parallel": 2, "tracks": {}},
+            )
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"}, doctor=True)
+            self.assertTrue(
+                any(
+                    c["area"] == "control_tower"
+                    and c["status"] == "warn"
+                    and "no thread_id; tower identity" in c["message"]
+                    for c in data["doctor"]["checks"]
+                )
+            )
+
+    def test_doctor_flags_running_track_without_thread_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            self._write_tower(
+                root,
+                {
+                    "active": True,
+                    "thread_id": "tower-1",
+                    "max_parallel": 2,
+                    "tracks": {
+                        "poc-z": {"state": "running", "branch": "feat/poc-z"}
+                    },
+                },
+            )
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"}, doctor=True)
+            self.assertTrue(
+                any(
+                    c["area"] == "control_tower"
+                    and c["status"] == "warn"
+                    and "decisions cannot be routed" in c["message"]
+                    for c in data["doctor"]["checks"]
+                )
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

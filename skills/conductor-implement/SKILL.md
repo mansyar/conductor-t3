@@ -121,7 +121,12 @@ question; do not interpret `continue` as merge approval.
 **Control tower mode (T3 Code only):** when the prompt or run file names a
 `control_tower` (Section 4.4), this thread was spawned by a control tower
 (references/conductor-t3code.md Section 7) and the decision surface moves there:
-send one `CONDUCTOR_REPORT` line to the tower with
+take the tower's thread id only from your run file's `control_tower` field
+(written at spawn); do not use an id recalled from conversation, and before
+your first report verify that id with `t3_thread_read` — if the field is
+missing or unreadable, fail local (record `report_error`, surface locally)
+instead of guessing.
+Send one `CONDUCTOR_REPORT` line to the tower with
 `t3_thread_send(mode: "queue")` *before* every `CONDUCTOR_STOP` boundary
 (hard stops and `awaiting-merge`), and do **not** ask the merge question
 locally. The tower asks the user and returns a `CONDUCTOR_DECISION`; executing

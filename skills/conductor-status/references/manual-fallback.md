@@ -108,6 +108,8 @@ Include a concrete `Fix:` line for every warning or error.
     `awaiting-merge`, `awaiting-decision`, `blocked`, `merging`, `merged`, `failed`) must
     not exceed the cap (`max_parallel` from the runtime file, else
     `tower.max_parallel` in workflow config; `queued`/`cleaned` hold no slot);
+    an active tower with no `thread_id`, or a non-`queued` track with no
+    `thread_id`, cannot be identity-verified or routed — treat as drift;
     a `cleaned` ledger entry whose run file still says `running` is drift; a
     `merged`/`cleaned` entry whose `merge_sha` is not an ancestor of the base
     branch is suspicious — especially `merge_sha == head_sha` not on base,

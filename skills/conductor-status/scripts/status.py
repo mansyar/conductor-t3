@@ -762,6 +762,8 @@ def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tra
                 add("ok", "control_tower", f"Control tower is active ({tname}); {tower['slots_used']} slot(s) used of {tower['max_parallel']}.")
             else:
                 add("ok", "control_tower", "Control tower runtime present but inactive (active=false).")
+            if tower.get("active") and not tower.get("thread_id"):
+                add("warn", "control_tower", "Control tower is marked active but has no thread_id; tower identity cannot be verified.", "Run the activation handshake again from the tower thread (t3_thread_search currentThreadId) to rewrite .conductor/control-tower.json before sending any decision.")
             if tower["slots_used"] > tower["max_parallel"]:
                 add("warn", "control_tower", f"Control tower ledger holds {tower['slots_used']} slot(s) but max_parallel is {tower['max_parallel']}.", "Wait for a track to clean up or raise tower.max_parallel in workflow.md; do not launch more tracks meanwhile.")
             for tid in sorted(tower["tracks"]):
@@ -776,6 +778,8 @@ def _run_doctor(host, t3code, opencode, cfg, commands, has_wf_cfg, git_info, tra
                     add("warn", "control_tower", f"Control tower ledger track '{tid}' points to missing branch '{branch}'.", "Sweep the ledger against run files and live branches before launching replacements.")
                 if state == "cleaned" and rdata is not None and rdata.get("status") == "running":
                     add("warn", "control_tower", f"Control tower ledger says '{tid}' is cleaned but its run file still says 'running'.", "Run `conductor-implement recover` and choose Clean Stale Run State, then re-check the ledger.")
+                if state not in (None, "queued") and not entry.get("thread_id"):
+                    add("warn", "control_tower", f"Control tower ledger track '{tid}' is '{state}' but has no thread_id; decisions cannot be routed to it.", "Verify the impl thread with t3_thread_search/t3_thread_read and have the tower thread repair the ledger before sending any decision.")
                 merge_sha = entry.get("merge_sha")
                 head_sha = entry.get("head_sha")
                 if state in ("merged", "cleaned") and merge_sha and base_ref:

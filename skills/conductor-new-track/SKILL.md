@@ -392,7 +392,11 @@ nothing behind.
     -   **Control tower branch (T3 Code, Section 1 step 5 classification):**
         Follow references/conductor-t3code.md Section 7. (a) *This thread is the
         active tower:* standing authorization replaces the start-here question
-        below — do not ask it. Count held slots in the ledger (`queued` holds
+        below — do not ask it. Before launching, verify identity per Section 7
+        (*Identity verification*): re-read the ledger fresh from disk and
+        confirm `currentThreadId` from `t3_thread_search` equals the ledger's
+        `thread_id`; fill the tower prompt placeholders only from verified
+        values, never from recalled context. Count held slots in the ledger (`queued` holds
         none; `running`, `awaiting-decision`, `awaiting-merge`, `blocked`,
         `action-needed`, `failed`, `merging`, `merged` each hold one) against
         `max_parallel`. At cap: record the track `queued` in the ledger
