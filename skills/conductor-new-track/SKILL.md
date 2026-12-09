@@ -58,7 +58,7 @@ Before starting the planning process, you MUST locate and read the project's fou
     different `thread_id`* (another thread is the tower), or *inactive/absent*
     (normal flow). A malformed file counts as inactive — report it, never
     silently overwrite it. Absent file: no tower behavior, do not create one.
-    See rules/conductor_t3code.md Section 7 for the full protocol; Section 9
+    See references/conductor-t3code.md Section 7 for the full protocol; Section 9
     branches on this classification.
 
 ---
@@ -390,7 +390,7 @@ nothing behind.
         <provider>:<model> for review` inside the prompt so the autonomous run
         does not stop on turn 1 or before review.
     -   **Control tower branch (T3 Code, Section 1 step 5 classification):**
-        Follow rules/conductor_t3code.md Section 7. (a) *This thread is the
+        Follow references/conductor-t3code.md Section 7. (a) *This thread is the
         active tower:* standing authorization replaces the start-here question
         below — do not ask it. Count held slots in the ledger (`queued` holds
         none; `running`, `awaiting-decision`, `awaiting-merge`, `blocked`,
@@ -508,7 +508,7 @@ nothing behind.
     (`control_tower: {thread_id, link}`):
 
     ```text
-    You were spawned by a control tower thread (threadId <tower-thread-id>, link <tower-link>). Do NOT ask the merge question locally. Before every CONDUCTOR_STOP, send exactly one report to the tower with t3_thread_send(mode: "queue") — awaiting-merge (with pr and head), blocked/failed (with reason and evidence path), merged, or cleaned — as a single CONDUCTOR_REPORT line per rules/conductor_t3code.md Section 7; then emit the CONDUCTOR_STOP line. If the send fails, record the intended report in your run file (last_report/report_error), surface it locally, and stop: never retry in a loop. For secrets/credentials, prompt locally (request_secret / gh auth) and send only `status=action-needed kind=secret` — never put secret content in a report; after the blocker clears, send one `status=running` resume notice. When a CONDUCTOR_DECISION message arrives from the tower (action=merge|leave-open|stop|rework), that turn executes the decision under the skill rules (merge + cleanup steps, or push fixes and re-report awaiting-merge with the new head for rework); executing it is not goal continuation — do not reactivate .conductor/goal.json for it. A direct instruction from the user in this thread always executes locally; still send the outcome report afterward.
+    You were spawned by a control tower thread (threadId <tower-thread-id>, link <tower-link>). Do NOT ask the merge question locally. Before every CONDUCTOR_STOP, send exactly one report to the tower with t3_thread_send(mode: "queue") — awaiting-merge (with pr and head), blocked/failed (with reason and evidence path), merged, or cleaned — as a single CONDUCTOR_REPORT line per references/conductor-t3code.md Section 7; then emit the CONDUCTOR_STOP line. If the send fails, record the intended report in your run file (last_report/report_error), surface it locally, and stop: never retry in a loop. For secrets/credentials, prompt locally (request_secret / gh auth) and send only `status=action-needed kind=secret` — never put secret content in a report; after the blocker clears, send one `status=running` resume notice. When a CONDUCTOR_DECISION message arrives from the tower (action=merge|leave-open|stop|rework), that turn executes the decision under the skill rules (merge + cleanup steps, or push fixes and re-report awaiting-merge with the new head for rework); executing it is not goal continuation — do not reactivate .conductor/goal.json for it. A direct instruction from the user in this thread always executes locally; still send the outcome report afterward.
     ```
 
     The continuation engine (standalone OpenCode's `/goal` judge, Conductor's

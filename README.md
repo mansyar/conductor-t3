@@ -126,7 +126,10 @@ T3 Code providers (Claude, Codex, OpenCode, Antigravity, etc.):
 
 -   **Project-local (works for every T3 Code provider, including Antigravity):**
     copy or symlink `skills/conductor-*` into `.agents/skills/` in the project
-    root (and optionally copy `rules/conductor_t3code.md` into `.agents/rules/`).
+    root (every adapter-referencing skill bundles its own
+    `references/conductor-t3code.md` copy, so OpenCode/T3 providers resolve it
+    without extra wiring; also copy `rules/conductor_t3code.md` into
+    `.agents/rules/` when you want Antigravity's auto-rule discovery).
 -   **OpenCode provider (no isolation, no extra wiring):** T3 Code's OpenCode
     provider uses your real global OpenCode config (`~/.config/opencode/`,
     shared with standalone OpenCode) — the `~/.agents/skills` junctions above

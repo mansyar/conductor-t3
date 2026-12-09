@@ -177,7 +177,7 @@ its track: read `conductor/tracks/<track-id>/metadata.json` and the
 **Opt-in visual board (`--ui` on T3 Code):** When `--ui` is passed on T3 Code,
 render a self-contained HTML board of `Now`, `Next`, `Later`, and `Dropped`
 buckets with joined track states and dependency badges following
-`rules/conductor_t3code.md` §5 (`html_preview` → `html_render`). Without `--ui`
+`references/conductor-t3code.md` §5 (`html_preview` → `html_render`). Without `--ui`
 (or outside T3 Code), render the standard Markdown tables.
 
 ### 3.7 Retire (internal, on completion)

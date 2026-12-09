@@ -120,7 +120,7 @@ question; do not interpret `continue` as merge approval.
 
 **Control tower mode (T3 Code only):** when the prompt or run file names a
 `control_tower` (Section 4.4), this thread was spawned by a control tower
-(rules/conductor_t3code.md Section 7) and the decision surface moves there:
+(references/conductor-t3code.md Section 7) and the decision surface moves there:
 send one `CONDUCTOR_REPORT` line to the tower with
 `t3_thread_send(mode: "queue")` *before* every `CONDUCTOR_STOP` boundary
 (hard stops and `awaiting-merge`), and do **not** ask the merge question
@@ -399,7 +399,7 @@ adding a noisy per-phase `in_progress` commit to Git history.
     }
     ```
 
-Tower fields (T3 Code control tower mode only, rules/conductor_t3code.md
+Tower fields (T3 Code control tower mode only, references/conductor-t3code.md
 Section 7): `control_tower: {"thread_id": "<id>", "link": "<link>"}` is set
 when this thread was spawned by a tower; `last_report` holds the last
 `CONDUCTOR_REPORT` line successfully sent (or the last subagent report for

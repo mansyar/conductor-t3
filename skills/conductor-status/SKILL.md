@@ -161,7 +161,7 @@ Mode details:
 -   **`--ui` (T3 Code opt-in):** build a self-contained HTML dashboard (track
     progress bars, phase timeline, active branch/worktree badges, warnings, and
     bucketed roadmap when combined with `--roadmap`) following the T3 inline
-    dashboard rules in `rules/conductor_t3code.md` §5 (`html_preview` →
+    dashboard rules in `references/conductor-t3code.md` §5 (`html_preview` →
     `html_render`). Fall back to the standard text report outside T3 Code.
 
 If there are no tracks, say so and suggest `conductor-new-track`. Do not invent
