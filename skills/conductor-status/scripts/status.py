@@ -88,6 +88,7 @@ def _parse_workflow_config(workflow_text):
         "tower.enabled": False,
         "tower.max_parallel": 3,
         "tower.report_mode": "queue",
+        "tower.impl_model": "inherit",
     }
     has_block = "## Workflow Config" in workflow_text
     if not has_block:
@@ -155,7 +156,7 @@ def _tower_int(value, default):
     return ivalue if ivalue > 0 else default
 
 
-def _parse_control_tower(cfg_max_parallel):
+def _parse_control_tower(cfg_max_parallel, cfg_impl_model="inherit"):
     """Parse .conductor/control-tower.json (tower runtime binding + ledger); absent -> inactive."""
     tower = {
         "present": False,
@@ -166,6 +167,7 @@ def _parse_control_tower(cfg_max_parallel):
         "environment_id": None,
         "max_parallel": _tower_int(cfg_max_parallel, 3),
         "report_mode": "queue",
+        "impl_model": cfg_impl_model or "inherit",
         "tracks": {},
         "slots_used": 0,
         "slots_free": None,
@@ -808,7 +810,7 @@ def collect_status(
 
     workflow_text = _read(os.path.join(CONDUCTOR_DIR, "workflow.md"))
     cfg, has_wf_cfg, commands = _parse_workflow_config(workflow_text)
-    tower = _parse_control_tower(cfg.get("tower.max_parallel"))
+    tower = _parse_control_tower(cfg.get("tower.max_parallel"), cfg.get("tower.impl_model"))
 
     rc_top, _, _ = _run_git("rev-parse", "--show-toplevel")
     is_repo = rc_top == 0

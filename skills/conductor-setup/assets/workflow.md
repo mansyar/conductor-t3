@@ -75,6 +75,7 @@ tower:
   enabled: false
   max_parallel: 3
   report_mode: "queue"
+  impl_model: "inherit"
 ```
 
 ## Development Commands

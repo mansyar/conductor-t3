@@ -396,7 +396,13 @@ nothing behind.
         (*Identity verification*): re-read the ledger fresh from disk and
         confirm `currentThreadId` from `t3_thread_search` equals the ledger's
         `thread_id`; fill the tower prompt placeholders only from verified
-        values, never from recalled context. Count held slots in the ledger (`queued` holds
+        values, never from recalled context. Resolve the impl model before
+        launching: explicit user instruction for this spawn > workflow
+        `tower.impl_model` > inherit this tower thread's model. When the
+        resolved value is not `"inherit"`, validate it once against
+        `orchestrator_capabilities` and pass `modelSelection`
+        (`instanceId`/`model`) to `t3_thread_launch`; on validation failure ask
+        the user instead of silently inheriting. Count held slots in the ledger (`queued` holds
         none; `running`, `awaiting-decision`, `awaiting-merge`, `blocked`,
         `action-needed`, `failed`, `merging`, `merged` each hold one) against
         `max_parallel`. At cap: record the track `queued` in the ledger
@@ -409,7 +415,8 @@ nothing behind.
         `branch`), with `delegatedFrom` naming this tower thread, the usual
         title, and the **tower variant** of the Autonomous prompt template
         below (plus any pre-resolved `agents: "ask"` overrides). From the
-        launch result, write the ledger entry (`thread_id`, verbatim `link`,
+        launch result, write the ledger entry (`thread_id`, `impl_model`
+        (the resolved selection above), verbatim `link`,
         `worktree_path` via `t3_thread_read` when returned else null,
         `branch`, `base_branch`, `depends_on`, `state: "running"`,
         `launched_at`), reply with the link verbatim and the slot count, and

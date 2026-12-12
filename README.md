@@ -512,7 +512,13 @@ tower:
   enabled: false   # default; absent section means the same
   max_parallel: 3
   report_mode: "queue"
+  impl_model: "inherit"
 ```
+
+`impl_model` pins the model for spawned implementation threads (`"inherit"` =
+the tower thread's own model, or a `"<provider>:<model>"` validated at spawn);
+this is independent of the tower thread's model and of `agents.*` delegate
+routing, and the resolved value is recorded per track in the ledger.
 
 With a tower active, `conductor-new-track` runs *in the tower thread* spawn
 instead of asking where to start: at the parallel cap the track is scaffolded

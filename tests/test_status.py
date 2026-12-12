@@ -526,5 +526,42 @@ class StatusInspectorTests(unittest.TestCase):
             )
 
 
+    def test_tower_impl_model_policy_parsed_and_ledger_passthrough(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_project(root)
+            wf = root / "conductor" / "workflow.md"
+            wf.write_text(
+                "# Project Workflow\n\n## Workflow Config\n\n```yaml\ntower:\n  enabled: true\n  impl_model: \"opencode-go:deepseek-flash\"\n```\n",
+                encoding="utf-8",
+            )
+            self._write_tower(
+                root,
+                {
+                    "active": True,
+                    "thread_id": "tower-1",
+                    "max_parallel": 2,
+                    "tracks": {
+                        "poc-m": {
+                            "state": "running",
+                            "thread_id": "impl-1",
+                            "impl_model": "opencode-go:deepseek-flash",
+                        }
+                    },
+                },
+            )
+            data = self._collect(root, {"T3CODE_THREAD_ID": "t-1"})
+            self.assertEqual(
+                data["workflow_config"]["tower.impl_model"],
+                "opencode-go:deepseek-flash",
+            )
+            tower = data["control_tower"]
+            self.assertEqual(tower["impl_model"], "opencode-go:deepseek-flash")
+            self.assertEqual(
+                tower["tracks"]["poc-m"]["impl_model"],
+                "opencode-go:deepseek-flash",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
