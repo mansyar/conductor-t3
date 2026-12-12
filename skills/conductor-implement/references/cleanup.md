@@ -114,4 +114,7 @@ then `conductor/archive/<track-id>/metadata.json`.
     `report_error` in the run file). The tower frees the track's slot only on
     `cleaned` — reporting it here, not at merge time, is what lets a queued
     track auto-launch. Cleanup of other projects' or non-tower tracks sends
-    nothing.
+    nothing. The impl thread never settles itself and never deletes its own
+    worktree directory: on `cleaned` the tower settles this thread (standing
+    authorization), and T3's storage cleanup removes the checkout according to
+    the user's Settings → Worktrees → Cleanup rules.

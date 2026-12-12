@@ -527,7 +527,9 @@ The tower asks **you**, then sends one `CONDUCTOR_DECISION`; the implementation
 thread executes it in its own checkout (merge + cleanup, leave-open, or
 rework-and-re-report). Merges serialize through the tower's queue; the next
 implementation thread rebases in its own worktree and resolves registry
-conflicts. Say *"tower off"* to deactivate: in-flight tracks keep reporting
+conflicts. On `cleaned` the tower settles the impl thread (reversible); enable
+T3's *Delete settled worktrees* rule under Settings → Worktrees → Cleanup to
+reclaim its worktree on the next sweep. Say *"tower off"* to deactivate: in-flight tracks keep reporting
 until cleaned, and a later tower reconciles from the ledger, impl run files,
 and live PR state. A direct instruction inside an implementation thread
 always wins locally and is still reported afterward. Full protocol:
