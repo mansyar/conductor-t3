@@ -523,7 +523,9 @@ of asking its merge question locally it sends one `CONDUCTOR_REPORT` line to
 the tower before its `CONDUCTOR_STOP` — `awaiting-merge` with the PR/head,
 `blocked`/`failed` with reason and evidence, `action-needed` for local
 secret prompts (never secret content), then `merged`/`cleaned` at the end.
-The tower asks **you**, then sends one `CONDUCTOR_DECISION`; the implementation
+The tower asks **you**, then sends one `CONDUCTOR_DECISION`; for merges it
+adds `expect=merged,cleaned` and queues a reminder that lands after the
+executor turn, so a forgotten `cleaned` report gets a second chance. The implementation
 thread executes it in its own checkout (merge + cleanup, leave-open, or
 rework-and-re-report). Merges serialize through the tower's queue; the next
 implementation thread rebases in its own worktree and resolves registry

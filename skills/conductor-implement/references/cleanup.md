@@ -111,7 +111,9 @@ then `conductor/archive/<track-id>/metadata.json`.
     run file has `control_tower` set, after this track's branch deletions are
     done send `CONDUCTOR_REPORT track=<id> status=cleaned` to the tower (one
     `t3_thread_send(mode: "queue")` attempt; on failure record it in
-    `report_error` in the run file). The tower frees the track's slot only on
+    `report_error` in the run file). Before sending, set the run file to
+    `status: "cleaned"` with `last_report` = the intended line so the evidence
+    survives a forgotten or failed send. The tower frees the track's slot only on
     `cleaned` — reporting it here, not at merge time, is what lets a queued
     track auto-launch. Cleanup of other projects' or non-tower tracks sends
     nothing. The impl thread never settles itself and never deletes its own

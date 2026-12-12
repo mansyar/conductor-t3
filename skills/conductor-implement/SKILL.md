@@ -141,7 +141,9 @@ from the user in *this* thread always executes locally (routing is a default
 channel, not a permission gate); send the outcome report afterward so the
 tower ledger stays truthful. If a guard returns `continue` after a tower
 `awaiting-merge` report, do not convert it into a local merge question —
-remain stopped until a decision arrives.
+remain stopped until a decision arrives. Treat a queued post-decision
+`CONDUCTOR_REMINDER` the same way (executor turn, never goal reactivation;
+see pr-and-watch §8.5).
 
 **Async Wait Guard (any host with `.conductor/goal.json`):**
 -   **With a Conductor goal guard (Antigravity `Stop` hook or OpenCode plugin):** Always write

@@ -250,7 +250,16 @@ plain non-goal run.
     to the tower as `status=blocked reason=merge-conflict` with the host
     message in `next=` — the tower serializes the merge queue and tells this
     thread to fetch/rebase in its own worktree; never resolve another
-    branch's conflicts here.
+    branch's conflicts here. On `action=merge` carrying
+    `expect=merged,cleaned`, execute steps 8–11 and write the run-file
+    transitions *before* sending (step 11): `status: "merged"` +
+    `last_report` = the intended merged line once `MERGED` is proven, then
+    `status: "cleaned"` + `last_report` = the intended cleaned line after the
+    branch deletions — regardless of send outcome. A later queued
+    `CONDUCTOR_REMINDER` turn is an executor turn, not goal continuation:
+    re-check the run file and branch state, send any missing expected report
+    (one attempt each), otherwise reply that it already reported and stop;
+    never reactivate `.conductor/goal.json` for it.
 7.  Ask one single-choice question: **Merge now** (Recommended), **Leave open**,
     **Stop**. Use the host's native question tool (`question` on OpenCode,
     `ask_question` on T3 Code / Antigravity); otherwise numbered text options,
@@ -303,5 +312,8 @@ plain non-goal run.
         report terminal state to the tower — `status=merged` (with `pr` and
         `merge=<merge-sha>`) once `MERGED` is proven, then `status=cleaned`
         once the local/remote branch is gone and any §9.3 cleanup for this
-        track finished. `cleaned` is what frees the tower slot; if the send
-        fails, record both intended lines in the run file and stop.
+        track finished. `cleaned` is what frees the tower slot. Write each
+        transition to the run file *before* sending (status + `last_report` =
+        the intended line, `updated_at` refreshed) so the evidence survives a
+        forgotten or failed send; if the send fails, also record
+        `report_error` and stop.
